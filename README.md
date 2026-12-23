@@ -29,14 +29,16 @@ mv ~/tmp/README.md ~/tmp/.gitignore .
 
 ## Rebuild the database and files
 
+`COPYFILE_DISABLE=1` and `--no-xattrs` keep macOS metadata, such as `._db.sql`, out of the tarballs. They change nothing on Linux.
+
 ```bash
 ddev drush site:install demo_umami --account-name=admin --account-pass=admin -y
 # The test expects this title on /recipes/super-easy-vegetarian-pasta-bake
 ddev drush php:eval '$n = \Drupal\node\Entity\Node::load(3); $n->setTitle("Super easy vegetarian pasta bake TEST PROJECT"); $n->save();'
 ddev export-db --file=.tarballs/db.sql --gzip=false
-tar -czf .tarballs/db.sql.tar.gz -C .tarballs db.sql
+COPYFILE_DISABLE=1 tar --no-xattrs -czf .tarballs/db.sql.tar.gz -C .tarballs db.sql
 cp .tarballs/Logo.png web/sites/default/files/
-tar -czf .tarballs/files.tgz -C web/sites/default/files/ .
+COPYFILE_DISABLE=1 tar --no-xattrs -czf .tarballs/files.tgz -C web/sites/default/files/ .
 ```
 
 ## Publish
