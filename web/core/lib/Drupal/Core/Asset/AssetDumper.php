@@ -13,20 +13,14 @@ use Drupal\Core\File\FileSystemInterface;
 class AssetDumper implements AssetDumperUriInterface {
 
   /**
-   * The file system service.
-   *
-   * @var \Drupal\Core\File\FileSystemInterface
-   */
-  protected $fileSystem;
-
-  /**
    * AssetDumper constructor.
    *
-   * @param \Drupal\Core\File\FileSystemInterface $file_system
+   * @param \Drupal\Core\File\FileSystemInterface $fileSystem
    *   The file handler.
    */
-  public function __construct(FileSystemInterface $file_system) {
-    $this->fileSystem = $file_system;
+  public function __construct(
+    protected FileSystemInterface $fileSystem,
+  ) {
   }
 
   /**
@@ -65,9 +59,10 @@ class AssetDumper implements AssetDumperUriInterface {
     // using .htaccess rules. It's possible that the rewrite rules in .htaccess
     // aren't working on this server, but there's no harm (other than the time
     // spent generating the file) in generating the file anyway. Sites on
-    // servers where rewrite rules aren't working can set css.gzip to FALSE in
-    // order to skip generating a file that won't be used.
-    if (\Drupal::config('system.performance')->get($file_extension . '.gzip')) {
+    // servers where rewrite rules aren't working can set css.compress to FALSE
+    // in order to skip generating a file that won't be used.
+    $config = \Drupal::config('system.performance');
+    if ($config->get($file_extension . '.compress') || $config->get($file_extension . '.gzip')) {
       try {
         if (!file_exists($uri . '.gz') && !$this->fileSystem->saveData(gzencode($data, 9, FORCE_GZIP), $uri . '.gz', FileExists::Replace)) {
           return FALSE;
@@ -75,6 +70,16 @@ class AssetDumper implements AssetDumperUriInterface {
       }
       catch (FileException) {
         return FALSE;
+      }
+      if (extension_loaded('brotli')) {
+        try {
+          if (!file_exists($uri . '.br') && !$this->fileSystem->saveData(brotli_compress($data, 11, BROTLI_TEXT), $uri . '.br', FileExists::Replace)) {
+            return FALSE;
+          }
+        }
+        catch (FileException) {
+          return FALSE;
+        }
       }
     }
     return $uri;

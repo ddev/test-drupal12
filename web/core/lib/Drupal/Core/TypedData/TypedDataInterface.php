@@ -16,7 +16,7 @@ interface TypedDataInterface {
    *
    * @param \Drupal\Core\TypedData\DataDefinitionInterface $definition
    *   The data definition.
-   * @param string|null $name
+   * @param string|int|null $name
    *   (optional) The name of the created property, or NULL if it is the root
    *   of a typed data tree. Defaults to NULL.
    * @param \Drupal\Core\TypedData\TraversableTypedDataInterface $parent
@@ -117,7 +117,7 @@ interface TypedDataInterface {
   /**
    * Returns the parent data structure; i.e. either complex data or a list.
    *
-   * @return \Drupal\Core\TypedData\TraversableTypedDataInterface|null
+   * @return \Drupal\Core\TypedData\TraversableTypedDataInterface<int|string, \Drupal\Core\TypedData\TypedDataInterface>|null
    *   The parent data structure, either complex data or a list; or NULL if this
    *   is the root of the typed data tree.
    */
@@ -129,7 +129,7 @@ interface TypedDataInterface {
    * Returns the root data for a tree of typed data objects; e.g. for an entity
    * field item the root of the tree is its parent entity object.
    *
-   * @return \Drupal\Core\TypedData\TraversableTypedDataInterface
+   * @return \Drupal\Core\TypedData\TraversableTypedDataInterface<int|string, \Drupal\Core\TypedData\TypedDataInterface>
    *   The root data structure, either complex data or a list.
    */
   public function getRoot();
@@ -151,7 +151,7 @@ interface TypedDataInterface {
    *
    * This method is supposed to be called by the factory only.
    *
-   * @param string|null $name
+   * @param string|int|null $name
    *   (optional) The name of the property or the delta of the list item,
    *   or NULL if it is the root of a typed data tree. Defaults to NULL.
    * @param \Drupal\Core\TypedData\TraversableTypedDataInterface|null $parent

@@ -13,49 +13,29 @@ use Drupal\Core\Extension\ExtensionDiscovery;
 class ExtensionInstallStorage extends InstallStorage {
 
   /**
-   * The active configuration store.
-   *
-   * @var \Drupal\Core\Config\StorageInterface
-   */
-  protected $configStorage;
-
-  /**
-   * Flag to include the profile in the list of enabled modules.
-   *
-   * @var bool
-   */
-  protected $includeProfile = TRUE;
-
-  /**
-   * The name of the currently active installation profile.
-   *
-   * In the early installer this value can be NULL.
-   *
-   * @var string|false|null
-   */
-  protected $installProfile;
-
-  /**
    * Overrides \Drupal\Core\Config\InstallStorage::__construct().
    *
-   * @param \Drupal\Core\Config\StorageInterface $config_storage
+   * @param \Drupal\Core\Config\StorageInterface $configStorage
    *   The active configuration store where the list of enabled modules and
    *   themes is stored.
    * @param string $directory
    *   The directory to scan in each extension to scan for files.
    * @param string $collection
    *   The collection to store configuration in.
-   * @param bool $include_profile
+   * @param bool $includeProfile
    *   Whether to include the install profile in extensions to
    *   search and to get overrides from.
-   * @param string $profile
+   * @param string $installProfile
    *   The current installation profile.
    */
-  public function __construct(StorageInterface $config_storage, $directory, $collection, $include_profile, $profile) {
+  public function __construct(
+    protected StorageInterface $configStorage,
+    $directory,
+    $collection,
+    protected $includeProfile,
+    protected $installProfile,
+  ) {
     parent::__construct($directory, $collection);
-    $this->configStorage = $config_storage;
-    $this->includeProfile = $include_profile;
-    $this->installProfile = $profile;
   }
 
   /**
@@ -96,16 +76,6 @@ class ExtensionInstallStorage extends InstallStorage {
         // Remove the install profile as this is handled later.
         unset($modules[$this->installProfile]);
         $profile_list = $listing->scan('profile');
-        if ($this->installProfile && isset($profile_list[$this->installProfile])) {
-          // Prime the \Drupal\Core\Extension\ExtensionList::getPathname()
-          // static cache with the profile info file location so we can use
-          // ExtensionList::getPath() on the active profile during the module
-          // scan.
-          // @todo Remove as part of https://www.drupal.org/node/2186491
-          /** @var \Drupal\Core\Extension\ProfileExtensionList $profile_extension_list */
-          $profile_extension_list = \Drupal::service('extension.list.profile');
-          $profile_extension_list->setPathname($this->installProfile, $profile_list[$this->installProfile]->getPathname());
-        }
         $module_list_scan = $listing->scan('module');
         $module_list = [];
         foreach (array_keys($modules) as $module) {

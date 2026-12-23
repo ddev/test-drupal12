@@ -20,13 +20,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class UserListBuilder extends EntityListBuilder {
 
   /**
-   * The date formatter service.
-   *
-   * @var \Drupal\Core\Datetime\DateFormatterInterface
-   */
-  protected $dateFormatter;
-
-  /**
    * The redirect destination service.
    *
    * @var \Drupal\Core\Routing\RedirectDestinationInterface
@@ -40,14 +33,18 @@ class UserListBuilder extends EntityListBuilder {
    *   The entity type definition.
    * @param \Drupal\Core\Entity\EntityStorageInterface $storage
    *   The entity storage class.
-   * @param \Drupal\Core\Datetime\DateFormatterInterface $date_formatter
+   * @param \Drupal\Core\Datetime\DateFormatterInterface $dateFormatter
    *   The date formatter service.
    * @param \Drupal\Core\Routing\RedirectDestinationInterface $redirect_destination
    *   The redirect destination service.
    */
-  public function __construct(EntityTypeInterface $entity_type, EntityStorageInterface $storage, DateFormatterInterface $date_formatter, RedirectDestinationInterface $redirect_destination) {
+  public function __construct(
+    EntityTypeInterface $entity_type,
+    EntityStorageInterface $storage,
+    protected DateFormatterInterface $dateFormatter,
+    RedirectDestinationInterface $redirect_destination,
+  ) {
     parent::__construct($entity_type, $storage);
-    $this->dateFormatter = $date_formatter;
     $this->redirectDestination = $redirect_destination;
   }
 
@@ -97,7 +94,7 @@ class UserListBuilder extends EntityListBuilder {
         'data' => $this->t('Roles'),
         'class' => [RESPONSIVE_PRIORITY_LOW],
       ],
-      'member_for' => [
+      'created' => [
         'data' => $this->t('Member for'),
         'field' => 'created',
         'specifier' => 'created',
@@ -136,7 +133,7 @@ class UserListBuilder extends EntityListBuilder {
     $options = [
       'return_as_object' => TRUE,
     ];
-    $row['member_for']['data'] = $this->dateFormatter->formatTimeDiffSince($entity->getCreatedTime(), $options)->toRenderable();
+    $row['created']['data'] = $this->dateFormatter->formatTimeDiffSince($entity->getCreatedTime(), $options)->toRenderable();
     $last_access = $this->dateFormatter->formatTimeDiffSince($entity->getLastAccessedTime(), $options);
 
     if ($entity->getLastAccessedTime()) {
@@ -152,8 +149,8 @@ class UserListBuilder extends EntityListBuilder {
   /**
    * {@inheritdoc}
    */
-  public function getOperations(EntityInterface $entity) {
-    $operations = parent::getOperations($entity);
+  public function getOperations(EntityInterface $entity, ?CacheableMetadata $cacheability = NULL) {
+    $operations = parent::getOperations($entity, $cacheability);
     if (isset($operations['edit'])) {
       $destination = $this->redirectDestination->getAsArray();
       $operations['edit']['query'] = $destination;

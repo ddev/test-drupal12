@@ -1,6 +1,23 @@
 CHANGELOG
 =========
 
+8.2
+---
+
+ * Add support for the `!!null`, `!!bool` and `!!int` tags, and accept quoted values for them and for `!!float`
+ * Throw a `ParseException` when the value of a `!!float` tag is not a valid float, instead of casting it to `0.0`
+ * Add a `gitlab` output format to the `lint:yaml` command
+ * Add the `Schema` namespace with `SchemaValidatorInterface`, `SchemaResolverInterface` and their `SchemaValidator` and `FileHeaderSchemaResolver` implementations, to validate data against a JSON Schema
+ * Add JSON Schema validation to the `lint:yaml` command when `opis/json-schema` is installed, with the `--check-schema`/`--no-check-schema` and `--schema` options and the `# yaml-language-server: $schema=` / `# $schema:` file headers, where `none` turns the validation off
+ * Add support for parsing a block scalar, optionally tagged, as the root node of a document
+ * Require the `PARSE_CUSTOM_TAGS` flag for custom tags on block scalars, as on other values
+ * Resolve built-in tags on block scalars as on inline scalars, and throw on the ones that are not implemented
+
+8.0
+---
+
+ * Remove support for parsing duplicate mapping keys whose value is `null`
+
 7.3
 ---
 
@@ -42,6 +59,9 @@ CHANGELOG
 5.4
 ---
 
+ * Add a `$maxNestingLevel` argument to `Parser::__construct()`, `Yaml::parse()` and `Yaml::parseFile()` to bound recursion depth (default 128)
+ * Add a `$maxAliasesForCollections` argument to `Parser::__construct()`, `Yaml::parse()` and `Yaml::parseFile()` to bound alias expansion of collection values (default 128)
+ * Add `Yaml::PARSE_EXCEPTION_ON_ALIAS` to reject YAML aliases while parsing untrusted input
  * Add new `lint:yaml dirname --exclude=/dirname/foo.yaml --exclude=/dirname/bar.yaml`
    option to exclude one or more specific files from multiple file list
  * Allow negatable for the parse tags option with `--no-parse-tags`

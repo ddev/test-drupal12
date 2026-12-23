@@ -28,20 +28,14 @@ class StaticMenuLinkOverrides implements StaticMenuLinkOverridesInterface {
   protected $config;
 
   /**
-   * The config factory object.
-   *
-   * @var \Drupal\Core\Config\ConfigFactoryInterface
-   */
-  protected $configFactory;
-
-  /**
    * Constructs a StaticMenuLinkOverrides object.
    *
-   * @param \Drupal\Core\Config\ConfigFactoryInterface $config_factory
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   A configuration factory instance.
    */
-  public function __construct(ConfigFactoryInterface $config_factory) {
-    $this->configFactory = $config_factory;
+  public function __construct(
+    protected ConfigFactoryInterface $configFactory,
+  ) {
   }
 
   /**
@@ -148,7 +142,7 @@ class StaticMenuLinkOverrides implements StaticMenuLinkOverridesInterface {
       $all_overrides = $this->getConfig()->get('definitions');
       // Combine with any existing data.
       $all_overrides[$id] = $definition + $this->loadOverride($id);
-      $this->getConfig()->set('definitions', $all_overrides)->save(TRUE);
+      $this->getConfig()->set('definitions', $all_overrides)->save();
     }
     return array_keys($definition);
   }

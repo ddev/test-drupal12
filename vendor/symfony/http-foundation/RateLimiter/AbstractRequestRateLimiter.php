@@ -37,18 +37,28 @@ abstract class AbstractRequestRateLimiter implements PeekableRequestRateLimiterI
     private function doConsume(Request $request, int $tokens): RateLimit
     {
         $limiters = $this->getLimiters($request);
-        if (0 === \count($limiters)) {
+        if (!$limiters) {
             $limiters = [new NoLimiter()];
         }
 
         $minimalRateLimit = null;
+        $resetAt = null;
         foreach ($limiters as $limiter) {
             $rateLimit = $limiter->consume($tokens);
 
             $minimalRateLimit = $minimalRateLimit ? self::getMinimalRateLimit($minimalRateLimit, $rateLimit) : $rateLimit;
+
+            // the latest reset time is when all the limiters are back to their full capacity
+            if (method_exists($rateLimit, 'getResetAt')) {
+                $resetAt = max($resetAt, $rateLimit->getResetAt());
+            }
         }
 
-        return $minimalRateLimit;
+        if (null === $resetAt || $resetAt == $minimalRateLimit->getResetAt()) {
+            return $minimalRateLimit;
+        }
+
+        return new RateLimit($minimalRateLimit->getRemainingTokens(), $minimalRateLimit->getRetryAfter(), $minimalRateLimit->isAccepted(), $minimalRateLimit->getLimit(), $resetAt);
     }
 
     public function reset(Request $request): void

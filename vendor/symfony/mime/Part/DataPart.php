@@ -19,9 +19,6 @@ use Symfony\Component\Mime\Header\Headers;
  */
 class DataPart extends TextPart
 {
-    /** @internal, to be removed in 8.0 */
-    protected array $_parent;
-
     private ?string $filename = null;
     private string $mediaType;
     private ?string $cid = null;
@@ -31,7 +28,7 @@ class DataPart extends TextPart
      */
     public function __construct($body, ?string $filename = null, ?string $contentType = null, ?string $encoding = null)
     {
-        if ($body instanceof File && !$filename) {
+        if ($body instanceof File && !isset($filename[0])) {
             $filename = $body->getFilename();
         }
 
@@ -47,9 +44,14 @@ class DataPart extends TextPart
         $this->setDisposition('attachment');
     }
 
-    public static function fromPath(string $path, ?string $name = null, ?string $contentType = null): self
+    /**
+     * @param string|null $encoding The Content-Transfer-Encoding of the part, "base64" or "8bit" in a FormDataPart when null
+     */
+    public static function fromPath(string $path, ?string $name = null, ?string $contentType = null/* , ?string $encoding = null */): self
     {
-        return new self(new File($path), $name, $contentType);
+        $encoding = 3 < \func_num_args() ? func_get_arg(3) : null;
+
+        return new self(new File($path), $name, $contentType, $encoding);
     }
 
     /**
@@ -131,116 +133,31 @@ class DataPart extends TextPart
 
     public function __serialize(): array
     {
-        if (self::class === (new \ReflectionMethod($this, '__sleep'))->class || self::class !== (new \ReflectionMethod($this, '__serialize'))->class) {
-            $parent = parent::__serialize();
-            $headers = $parent['_headers'];
-            unset($parent['_headers']);
+        $parent = parent::__serialize();
+        $headers = $parent['_headers'];
+        unset($parent['_headers']);
 
-            return [
-                '_headers' => $headers,
-                '_parent' => $parent,
-                'filename' => $this->filename,
-                'mediaType' => $this->mediaType,
-            ];
-        }
-
-        trigger_deprecation('symfony/mime', '7.4', 'Implementing "%s::__sleep()" is deprecated, use "__serialize()" instead.', get_debug_type($this));
-
-        $data = [];
-        foreach ($this->__sleep() as $key) {
-            try {
-                if (($r = new \ReflectionProperty($this, $key))->isInitialized($this)) {
-                    $data[$key] = $r->getValue($this);
-                }
-            } catch (\ReflectionException) {
-                $data[$key] = $this->$key;
-            }
-        }
-
-        return $data;
+        return [
+            '_headers' => $headers,
+            '_parent' => $parent,
+            'filename' => $this->filename,
+            'mediaType' => $this->mediaType,
+            'cid' => $this->cid,
+        ];
     }
 
     public function __unserialize(array $data): void
     {
-        if ($wakeup = self::class !== (new \ReflectionMethod($this, '__wakeup'))->class && self::class === (new \ReflectionMethod($this, '__unserialize'))->class) {
-            trigger_deprecation('symfony/mime', '7.4', 'Implementing "%s::__wakeup()" is deprecated, use "__unserialize()" instead.', get_debug_type($this));
+        if (!\is_string($data['filename'] ?? $data["\0".self::class."\0filename"] ?? '')
+            || !\is_string($data['mediaType'] ?? $data["\0".self::class."\0mediaType"] ?? null)
+            || !\is_string($data['cid'] ?? $data["\0".self::class."\0cid"] ?? '')
+        ) {
+            throw new \BadMethodCallException('Cannot unserialize '.self::class);
         }
 
-        if (['_headers', '_parent', 'filename', 'mediaType'] === array_keys($data)) {
-            parent::__unserialize(['_headers' => $data['_headers'], ...$data['_parent']]);
-            $this->filename = $data['filename'];
-            $this->mediaType = $data['mediaType'];
-
-            if ($wakeup) {
-                $this->__wakeup();
-            }
-
-            return;
-        }
-
-        if (["\0*\0_headers", "\0*\0_parent", "\0".self::class."\0filename", "\0".self::class."\0mediaType"] === array_keys($data)) {
-            parent::__unserialize(['_headers' => $data["\0*\0_headers"], ...$data["\0*\0_parent"]]);
-            $this->filename = $data["\0".self::class."\0filename"];
-            $this->mediaType = $data["\0".self::class."\0mediaType"];
-
-            if ($wakeup) {
-                $this->__wakeup();
-            }
-
-            return;
-        }
-
-        trigger_deprecation('symfony/mime', '7.4', 'Passing extra keys to "%s::__unserialize()" is deprecated, populate properties in "%s::__unserialize()" instead.', self::class, get_debug_type($this));
-
-        \Closure::bind(function ($data) use ($wakeup) {
-            foreach ($data as $key => $value) {
-                $this->{("\0" === $key[0] ?? '') ? substr($key, 1 + strrpos($key, "\0")) : $key} = $value;
-            }
-
-            if ($wakeup) {
-                $this->__wakeup();
-            }
-        }, $this, static::class)($data);
-    }
-
-    /**
-     * @deprecated since Symfony 7.4, will be replaced by `__serialize()` in 8.0
-     */
-    public function __sleep(): array
-    {
-        trigger_deprecation('symfony/mime', '7.4', 'Calling "%s::__sleep()" is deprecated, use "__serialize()" instead.', get_debug_type($this));
-        // converts the body to a string
-        parent::__sleep();
-
-        $this->_parent = [];
-        foreach (['body', 'charset', 'subtype', 'disposition', 'name', 'encoding'] as $name) {
-            $r = new \ReflectionProperty(TextPart::class, $name);
-            $this->_parent[$name] = $r->getValue($this);
-        }
-        $this->_headers = $this->getHeaders();
-
-        return ['_headers', '_parent', 'filename', 'mediaType'];
-    }
-
-    /**
-     * @deprecated since Symfony 7.4, will be replaced by `__unserialize()` in 8.0
-     */
-    public function __wakeup(): void
-    {
-        $r = new \ReflectionProperty(AbstractPart::class, 'headers');
-        $r->setValue($this, $this->_headers);
-        unset($this->_headers);
-
-        if (!\is_array($this->_parent)) {
-            throw new \BadMethodCallException('Cannot unserialize '.__CLASS__);
-        }
-        foreach (['body', 'charset', 'subtype', 'disposition', 'name', 'encoding'] as $name) {
-            if (null !== $this->_parent[$name] && !\is_string($this->_parent[$name]) && !$this->_parent[$name] instanceof File) {
-                throw new \BadMethodCallException('Cannot unserialize '.__CLASS__);
-            }
-            $r = new \ReflectionProperty(TextPart::class, $name);
-            $r->setValue($this, $this->_parent[$name]);
-        }
-        unset($this->_parent);
+        parent::__unserialize(['_headers' => $data['_headers'] ?? $data["\0*\0_headers"], ...$data['_parent'] ?? $data["\0*\0_parent"]]);
+        $this->filename = $data['filename'] ?? $data["\0".self::class."\0filename"] ?? null;
+        $this->mediaType = $data['mediaType'] ?? $data["\0".self::class."\0mediaType"];
+        $this->cid = $data['cid'] ?? $data["\0".self::class."\0cid"] ?? null;
     }
 }

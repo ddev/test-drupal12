@@ -11,32 +11,28 @@ use Drupal\Core\Entity\EntityInterface;
 class InlineBlockUsage implements InlineBlockUsageInterface {
 
   /**
-   * The database connection.
-   *
-   * @var \Drupal\Core\Database\Connection
-   */
-  protected $database;
-
-  /**
    * Creates an InlineBlockUsage object.
    *
    * @param \Drupal\Core\Database\Connection $database
    *   The database connection.
    */
-  public function __construct(Connection $database) {
-    $this->database = $database;
+  public function __construct(
+    protected Connection $database,
+  ) {
   }
 
   /**
    * {@inheritdoc}
    */
   public function addUsage($block_content_id, EntityInterface $entity) {
-    $this->database->merge('inline_block_usage')
-      ->keys([
+    $this->database->upsert('inline_block_usage')
+      ->key('block_content_id')
+      ->fields([
         'block_content_id' => $block_content_id,
         'layout_entity_id' => $entity->id(),
         'layout_entity_type' => $entity->getEntityTypeId(),
-      ])->execute();
+      ])
+      ->execute();
   }
 
   /**

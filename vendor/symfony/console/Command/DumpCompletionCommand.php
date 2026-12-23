@@ -54,11 +54,11 @@ final class DumpCompletionCommand extends Command
 
                 Dump the script to a global completion file and restart your shell:
 
-                    <info>%command.full_name% {$shell} | sudo tee {$completionFile}</>
+                    <info>%command.invocation% {$shell} | sudo tee {$completionFile}</>
 
                 Or dump the script to a local file and source it:
 
-                    <info>%command.full_name% {$shell} > completion.sh</>
+                    <info>%command.invocation% {$shell} > completion.sh</>
 
                     <comment># source the file whenever you use the project</>
                     <info>source completion.sh</>
@@ -123,7 +123,7 @@ final class DumpCompletionCommand extends Command
             touch($debugFile);
         }
         $process = new Process(['tail', '-f', $debugFile], null, null, null, 0);
-        $process->run(function (string $type, string $line) use ($output): void {
+        $process->run(static function (string $type, string $line) use ($output): void {
             $output->write($line);
         });
     }

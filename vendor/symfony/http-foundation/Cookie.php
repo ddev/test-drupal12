@@ -32,6 +32,9 @@ class Cookie
     private const RESERVED_CHARS_FROM = ['=', ',', ';', ' ', "\t", "\r", "\n", "\v", "\f"];
     private const RESERVED_CHARS_TO = ['%3D', '%2C', '%3B', '%20', '%09', '%0D', '%0A', '%0B', '%0C'];
 
+    // same list as above minus "=", which PHP allows in the path and domain attributes
+    private const RESERVED_ATTR_CHARS_LIST = ",; \t\r\n\v\f";
+
     /**
      * Creates cookie from raw header string.
      */
@@ -41,24 +44,69 @@ class Cookie
             'expires' => 0,
             'path' => '/',
             'domain' => null,
-            'secure' => false,
+            'secure' => null,
             'httponly' => false,
             'raw' => !$decode,
             'samesite' => null,
             'partitioned' => false,
         ];
 
-        $parts = HeaderUtils::split($cookie, ';=');
-        $part = array_shift($parts);
+        [$pair, $attributes] = explode(';', $cookie, 2) + ['', ''];
+        $part = explode('=', $pair, 2);
 
-        $name = $decode ? urldecode($part[0]) : $part[0];
-        $value = isset($part[1]) ? ($decode ? urldecode($part[1]) : $part[1]) : null;
+        $name = trim($part[0]);
+        $value = isset($part[1]) ? trim($part[1]) : null;
+        $name = $decode ? urldecode($name) : $name;
+        $value = $decode && null !== $value ? urldecode($value) : $value;
 
-        $data = HeaderUtils::combine($parts) + $data;
-        $data['expires'] = self::expiresTimestamp($data['expires']);
+        foreach (explode(';', $attributes) as $attribute) {
+            $attribute = explode('=', $attribute, 2);
+            $attributeName = strtolower(trim($attribute[0]));
+            $attributeValue = trim($attribute[1] ?? '');
 
-        if (isset($data['max-age']) && ($data['max-age'] > 0 || $data['expires'] > time())) {
-            $data['expires'] = time() + (int) $data['max-age'];
+            if ('raw' === $attributeName || !\array_key_exists($attributeName, $data) && 'max-age' !== $attributeName) {
+                continue;
+            }
+
+            if (\in_array($attributeName, ['secure', 'httponly', 'partitioned'], true)) {
+                $attributeValue = true;
+            } elseif ('expires' === $attributeName) {
+                // double quotes are delimiters in cookie dates, see RFC 6265, section 5.1.1
+                $attributeValue = str_replace('"', '', $attributeValue);
+
+                if (is_numeric($attributeValue)) {
+                    $attributeValue = self::expiresTimestamp($attributeValue);
+                } elseif (false === $attributeValue = strtotime($attributeValue)) {
+                    continue;
+                } else {
+                    $attributeValue = max(1, $attributeValue);
+                }
+            } elseif ('max-age' === $attributeName) {
+                if (!preg_match('/^-?\d+$/D', $attributeValue)) {
+                    continue;
+                }
+            } elseif ('samesite' === $attributeName) {
+                $attributeValue = strtolower($attributeValue);
+
+                if (!\in_array($attributeValue, [self::SAMESITE_LAX, self::SAMESITE_STRICT, self::SAMESITE_NONE], true)) {
+                    continue;
+                }
+            }
+
+            $data[$attributeName] = $attributeValue;
+        }
+
+        if (isset($data['max-age'])) {
+            $maxAge = (int) $data['max-age'];
+            $now = time();
+
+            if ($maxAge > 0) {
+                $data['expires'] = $now + min($maxAge, \PHP_INT_MAX - $now);
+            } elseif ($data['expires'] > $now) {
+                $data['expires'] = $now;
+            } elseif (0 === $data['expires']) {
+                $data['expires'] = 1;
+            }
         }
 
         return new static($name, $value, $data['expires'], $data['path'], $data['domain'], $data['secure'], $data['httponly'], $data['raw'], $data['samesite'], $data['partitioned']);
@@ -104,9 +152,13 @@ class Cookie
             throw new \InvalidArgumentException(\sprintf('The cookie name "%s" contains invalid characters.', $name));
         }
 
-        if (!$name) {
+        if ('' === $name) {
             throw new \InvalidArgumentException('The cookie name cannot be empty.');
         }
+
+        self::validateAttribute('path', $path);
+        self::validateAttribute('domain', $domain);
+        self::validateNamePrefix($name, $secure, $domain, $path ?: '/');
 
         $this->expire = self::expiresTimestamp($expire);
         $this->path = $path ?: '/';
@@ -129,6 +181,9 @@ class Cookie
      */
     public function withDomain(?string $domain): static
     {
+        self::validateAttribute('domain', $domain);
+        self::validateNamePrefix($this->name, $this->secure, $domain, $this->path);
+
         $cookie = clone $this;
         $cookie->domain = $domain;
 
@@ -153,11 +208,14 @@ class Cookie
     {
         // convert expiration time to a Unix timestamp
         if ($expire instanceof \DateTimeInterface) {
-            $expire = $expire->format('U');
+            $expire = \PHP_INT_SIZE >= 8 ? $expire->getTimestamp() : $expire->format('U');
         } elseif (!is_numeric($expire)) {
-            $expire = strtotime($expire);
+            $parsed = date_parse($expire);
 
-            if (false === $expire) {
+            if (!$parsed['error_count'] && !isset($parsed['zone_type']) && false === $parsed['year'] && false === $parsed['month'] && false === $parsed['day']) {
+                // unlike strtotime(), modify() keeps the DST offset of the current time during the repeated hour of a DST change
+                $expire = (new \DateTimeImmutable('@'.time()))->setTimezone(new \DateTimeZone(date_default_timezone_get()))->modify($expire)->getTimestamp();
+            } elseif (false === $expire = strtotime($expire)) {
                 throw new \InvalidArgumentException('The cookie expiration time is not valid.');
             }
         }
@@ -166,10 +224,23 @@ class Cookie
     }
 
     /**
+     * Rejects the characters that PHP's setcookie() also rejects in the path and domain attributes.
+     */
+    private static function validateAttribute(string $attribute, ?string $value): void
+    {
+        if (null !== $value && false !== strpbrk($value, self::RESERVED_ATTR_CHARS_LIST)) {
+            throw new \InvalidArgumentException(\sprintf('The cookie %s "%s" contains invalid characters.', $attribute, $value));
+        }
+    }
+
+    /**
      * Creates a cookie copy with a new path on the server in which the cookie will be available on.
      */
     public function withPath(string $path): static
     {
+        self::validateAttribute('path', $path);
+        self::validateNamePrefix($this->name, $this->secure, $this->domain, '' === $path ? '/' : $path);
+
         $cookie = clone $this;
         $cookie->path = '' === $path ? '/' : $path;
 
@@ -181,6 +252,8 @@ class Cookie
      */
     public function withSecure(bool $secure = true): static
     {
+        self::validateNamePrefix($this->name, $secure, $this->domain, $this->path);
+
         $cookie = clone $this;
         $cookie->secure = $secure;
 
@@ -401,5 +474,29 @@ class Cookie
     public function setSecureDefault(bool $default): void
     {
         $this->secureDefault = $default;
+    }
+
+    /**
+     * Rejects a "__Host-" prefixed name combined with attributes that make browsers discard the cookie.
+     *
+     * @see https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis#section-4.1.3
+     */
+    private static function validateNamePrefix(string $name, ?bool $secure, ?string $domain, string $path): void
+    {
+        if (false === $secure && (str_starts_with($name, '__Secure-') || str_starts_with($name, '__Host-'))) {
+            throw new \InvalidArgumentException(\sprintf('The cookie name "%s" uses a reserved prefix, which requires the "secure" flag to be enabled.', $name));
+        }
+
+        if (!str_starts_with($name, '__Host-')) {
+            return;
+        }
+
+        if ('' !== (string) $domain) {
+            throw new \InvalidArgumentException(\sprintf('The cookie name "%s" uses the "__Host-" prefix, which requires the cookie to have no "domain" attribute.', $name));
+        }
+
+        if ('/' !== $path) {
+            throw new \InvalidArgumentException(\sprintf('The cookie name "%s" uses the "__Host-" prefix, which requires the cookie path to be "/".', $name));
+        }
     }
 }

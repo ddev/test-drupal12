@@ -14,7 +14,7 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
- * Interface that must be implemented by compilation passes.
+ * Modifies the container while it is compiled, for example to collect tagged services.
  *
  * @author Johannes M. Schmitt <schmittjoh@gmail.com>
  */
@@ -22,8 +22,6 @@ interface CompilerPassInterface
 {
     /**
      * You can modify the container here before it is dumped to PHP code.
-     *
-     * @return void
      */
-    public function process(ContainerBuilder $container);
+    public function process(ContainerBuilder $container): void;
 }

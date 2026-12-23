@@ -8,6 +8,7 @@ use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Attribute\Route;
 
 /**
  * Returns autocomplete responses for block categories.
@@ -15,20 +16,14 @@ use Symfony\Component\HttpFoundation\Request;
 class CategoryAutocompleteController implements ContainerInjectionInterface {
 
   /**
-   * The block manager.
-   *
-   * @var \Drupal\Core\Block\BlockManagerInterface
-   */
-  protected $blockManager;
-
-  /**
    * Constructs a new CategoryAutocompleteController.
    *
-   * @param \Drupal\Core\Block\BlockManagerInterface $block_manager
+   * @param \Drupal\Core\Block\BlockManagerInterface $blockManager
    *   The block manager.
    */
-  public function __construct(BlockManagerInterface $block_manager) {
-    $this->blockManager = $block_manager;
+  public function __construct(
+    protected BlockManagerInterface $blockManager,
+  ) {
   }
 
   /**
@@ -49,6 +44,11 @@ class CategoryAutocompleteController implements ContainerInjectionInterface {
    * @return \Symfony\Component\HttpFoundation\JsonResponse
    *   A JSON response containing autocomplete suggestions.
    */
+  #[Route(
+    path: '/block-category/autocomplete',
+    name: 'block.category_autocomplete',
+    requirements: ['_permission' => 'administer blocks'],
+  )]
   public function autocomplete(Request $request) {
     $typed_category = $request->query->get('q');
     $matches = [];

@@ -4,6 +4,7 @@ namespace Drupal\Core\Cache;
 
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\DatabaseException;
+use Drupal\Core\Database\Query\UpsertUpdateExpression;
 
 /**
  * Cache tags invalidations checksum implementation that uses the database.
@@ -13,20 +14,14 @@ class DatabaseCacheTagsChecksum implements CacheTagsChecksumInterface, CacheTags
   use CacheTagsChecksumTrait;
 
   /**
-   * The database connection.
-   *
-   * @var \Drupal\Core\Database\Connection
-   */
-  protected $connection;
-
-  /**
    * Constructs a DatabaseCacheTagsChecksum object.
    *
    * @param \Drupal\Core\Database\Connection $connection
    *   The database connection.
    */
-  public function __construct(Connection $connection) {
-    $this->connection = $connection;
+  public function __construct(
+    protected Connection $connection,
+  ) {
   }
 
   /**
@@ -35,10 +30,16 @@ class DatabaseCacheTagsChecksum implements CacheTagsChecksumInterface, CacheTags
   protected function doInvalidateTags(array $tags) {
     try {
       foreach ($tags as $tag) {
-        $this->connection->merge('cachetags')
-          ->insertFields(['invalidations' => 1])
-          ->expression('invalidations', '[invalidations] + 1')
-          ->key('tag', $tag)
+        $this->connection->upsert('cachetags')
+          ->key(['tag'])
+          ->fields([
+            'tag',
+            'invalidations' => new UpsertUpdateExpression('{cachetags}.[invalidations] + 1'),
+          ])
+          ->values([
+            'tag' => $tag,
+            'invalidations' => 1,
+          ])
           ->execute();
       }
     }

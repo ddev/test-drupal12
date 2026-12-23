@@ -14,9 +14,12 @@ namespace Symfony\Component\DependencyInjection\Dumper;
 use Symfony\Component\DependencyInjection\Alias;
 use Symfony\Component\DependencyInjection\Argument\AbstractArgument;
 use Symfony\Component\DependencyInjection\Argument\ArgumentInterface;
+use Symfony\Component\DependencyInjection\Argument\EnvClosureArgument;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
+use Symfony\Component\DependencyInjection\Argument\LazyProxyArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
+use Symfony\Component\DependencyInjection\Argument\TaggedClassMapArgument;
 use Symfony\Component\DependencyInjection\Argument\TaggedIteratorArgument;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
@@ -70,7 +73,7 @@ class YamlDumper extends Dumper
 
         $tagsCode = '';
         $tags = $definition->getTags();
-        $tags['container.error'] = array_map(fn ($e) => ['message' => $e], $definition->getErrors());
+        $tags['container.error'] = array_map(static fn ($e) => ['message' => $e], $definition->getErrors());
         foreach ($tags as $name => $tags) {
             foreach ($tags as $attributes) {
                 $att = [];
@@ -253,8 +256,45 @@ class YamlDumper extends Dumper
 
             return new TaggedValue('service_closure', $this->dumpValue($value));
         }
+        if ($value instanceof LazyProxyArgument) {
+            [$reference, $interfaces] = $value->getValues();
+
+            if (!$interfaces) {
+                return new TaggedValue('lazy_proxy', $this->dumpValue($reference));
+            }
+
+            return new TaggedValue('lazy_proxy', ['service' => $this->dumpValue($reference), 'interface' => $interfaces]);
+        }
+        if ($value instanceof EnvClosureArgument) {
+            $envExpr = $this->container->resolveEnvPlaceholders($value->getValue());
+            $default = $value->getDefault();
+
+            if (!$value->isStringable()) {
+                return new TaggedValue('env_closure', null === $default ? $envExpr : [$envExpr, $default, false]);
+            }
+
+            return new TaggedValue('env_closure', [$envExpr, $default]);
+        }
         if ($value instanceof ArgumentInterface) {
             $tag = $value;
+
+            if ($value instanceof TaggedClassMapArgument) {
+                $defaultIndexAttribute = preg_match('/[^.]++$/', $value->getTag(), $matches) ? $matches[0] : $value->getTag();
+
+                if ($defaultIndexAttribute === $value->getIndexAttribute() && !$value->getExclude()) {
+                    return new TaggedValue('tagged_class_map', $value->getTag());
+                }
+
+                $content = ['tag' => $value->getTag()];
+                if ($defaultIndexAttribute !== $value->getIndexAttribute()) {
+                    $content['index_by'] = $value->getIndexAttribute();
+                }
+                if ($excludes = $value->getExclude()) {
+                    $content['exclude'] = 1 === \count($excludes) ? $excludes[0] : $excludes;
+                }
+
+                return new TaggedValue('tagged_class_map', $content);
+            }
 
             if ($value instanceof TaggedIteratorArgument || ($value instanceof ServiceLocatorArgument && $tag = $value->getTaggedIteratorArgument())) {
                 if (null === $tag->getIndexAttribute()) {
@@ -265,11 +305,13 @@ class YamlDumper extends Dumper
                         'index_by' => $tag->getIndexAttribute(),
                     ];
 
-                    if (null !== $tag->getDefaultIndexMethod()) {
-                        $content['default_index_method'] = $tag->getDefaultIndexMethod();
+                    $defaultPrefix = 'getDefault'.str_replace(' ', '', ucwords(preg_replace('/[^a-zA-Z0-9\x7f-\xff]++/', ' ', $tag->getIndexAttribute())));
+
+                    if (!\in_array($tag->getDefaultIndexMethod(false), [null, $defaultPrefix.'Name'], true)) {
+                        $content['default_index_method'] = $tag->getDefaultIndexMethod(false);
                     }
-                    if (null !== $tag->getDefaultPriorityMethod()) {
-                        $content['default_priority_method'] = $tag->getDefaultPriorityMethod();
+                    if (!\in_array($tag->getDefaultPriorityMethod(false), [null, $defaultPrefix.'Priority'], true)) {
+                        $content['default_priority_method'] = $tag->getDefaultPriorityMethod(false);
                     }
                 }
                 if ($excludes = $tag->getExclude()) {

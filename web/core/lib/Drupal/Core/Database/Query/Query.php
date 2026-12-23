@@ -2,7 +2,6 @@
 
 namespace Drupal\Core\Database\Query;
 
-use Drupal\Core\Database\Database;
 use Drupal\Core\Database\Connection;
 
 /**
@@ -12,13 +11,6 @@ use Drupal\Core\Database\Connection;
  * query object into a prepared statement.
  */
 abstract class Query implements PlaceholderInterface {
-
-  /**
-   * The connection object on which to run this query.
-   *
-   * @var \Drupal\Core\Database\Connection
-   */
-  protected $connection;
 
   /**
    * The target of the connection object.
@@ -33,13 +25,6 @@ abstract class Query implements PlaceholderInterface {
    * @var string
    */
   protected $connectionKey;
-
-  /**
-   * The query options to pass on to the connection object.
-   *
-   * @var array
-   */
-  protected $queryOptions;
 
   /**
    * A unique identifier for this query object.
@@ -67,49 +52,42 @@ abstract class Query implements PlaceholderInterface {
    *
    * @param \Drupal\Core\Database\Connection $connection
    *   Database connection object.
-   * @param array $options
+   * @param array $queryOptions
    *   Array of query options.
    */
-  public function __construct(Connection $connection, $options) {
-    $this->uniqueIdentifier = uniqid('', TRUE);
-
-    $this->connection = $connection;
+  public function __construct(
+    protected Connection $connection,
+    protected $queryOptions,
+  ) {
+    $this->uniqueIdentifier = bin2hex(random_bytes(12));
     $this->connectionKey = $this->connection->getKey();
     $this->connectionTarget = $this->connection->getTarget();
-
-    $this->queryOptions = $options;
   }
 
   /**
-   * Implements the magic __sleep function to disconnect from the database.
+   * Prevents serialization of query objects.
+   *
+   * @throws \LogicException
    */
-  public function __sleep(): array {
-    $keys = get_object_vars($this);
-    unset($keys['connection']);
-    return array_keys($keys);
+  public function __serialize(): array {
+    throw new \LogicException('Database query objects are not serializable. This probably means you are serializing an object that has a reference to a query object. Adjust your code so that is not necessary, for example by storing the query arguments or results instead.');
   }
 
   /**
-   * Implements the magic __wakeup function to reconnect to the database.
+   * Prevents unserialization of query objects.
+   *
+   * @throws \LogicException
    */
-  public function __wakeup(): void {
-    $this->connection = Database::getConnection($this->connectionTarget, $this->connectionKey);
+  public function __unserialize(array $data): void {
+    throw new \LogicException('Database query objects cannot be unserialized.');
   }
 
   /**
    * Implements the magic __clone function.
    */
   public function __clone() {
-    $this->uniqueIdentifier = uniqid('', TRUE);
+    $this->uniqueIdentifier = bin2hex(random_bytes(12));
   }
-
-  /**
-   * Runs the query against the database.
-   *
-   * @return \Drupal\Core\Database\StatementInterface|null
-   *   A prepared statement, or NULL if the query is not valid.
-   */
-  abstract protected function execute();
 
   /**
    * Implements PHP magic __toString method to convert the query to a string.

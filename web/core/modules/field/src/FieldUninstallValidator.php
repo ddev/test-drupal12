@@ -24,26 +24,22 @@ class FieldUninstallValidator implements ConfigImportModuleUninstallValidatorInt
   protected $fieldStorageConfigStorage;
 
   /**
-   * The field type plugin manager.
-   *
-   * @var \Drupal\Core\Field\FieldTypePluginManagerInterface
-   */
-  protected $fieldTypeManager;
-
-  /**
    * Constructs a new FieldUninstallValidator.
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
    *   The entity type manager.
    * @param \Drupal\Core\StringTranslation\TranslationInterface $string_translation
    *   The string translation service.
-   * @param \Drupal\Core\Field\FieldTypePluginManagerInterface $field_type_manager
+   * @param \Drupal\Core\Field\FieldTypePluginManagerInterface $fieldTypeManager
    *   The field type plugin manager.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, TranslationInterface $string_translation, FieldTypePluginManagerInterface $field_type_manager) {
+  public function __construct(
+    EntityTypeManagerInterface $entity_type_manager,
+    TranslationInterface $string_translation,
+    protected FieldTypePluginManagerInterface $fieldTypeManager,
+  ) {
     $this->fieldStorageConfigStorage = $entity_type_manager->getStorage('field_storage_config');
     $this->stringTranslation = $string_translation;
-    $this->fieldTypeManager = $field_type_manager;
   }
 
   /**
@@ -63,7 +59,15 @@ class FieldUninstallValidator implements ConfigImportModuleUninstallValidatorInt
       if (!empty($fields_in_use)) {
         foreach ($fields_in_use as $field_type => $field_storages) {
           $field_type_label = $this->getFieldTypeLabel($field_type);
-          $reasons[] = $this->formatPlural(count($fields_in_use[$field_type]), 'The %field_type_label field type is used in the following field: @fields', 'The %field_type_label field type is used in the following fields: @fields', ['%field_type_label' => $field_type_label, '@fields' => implode(', ', $field_storages)]);
+          $reasons[] = $this->formatPlural(
+            count($fields_in_use[$field_type]),
+            'The %field_type_label field type is used in the following field: @fields',
+            'The %field_type_label field type is used in the following fields: @fields',
+            [
+              '%field_type_label' => $field_type_label,
+              '@fields' => implode(', ', $field_storages),
+            ],
+          );
         }
       }
       else {
@@ -77,8 +81,9 @@ class FieldUninstallValidator implements ConfigImportModuleUninstallValidatorInt
    * {@inheritdoc}
    */
   public function validateConfigImport(string $module, StorageInterface $source_storage): array {
-    // The field_config_import_steps_alter() method removes field data prior to
-    // configuration import so the checks in ::validate() are unnecessary.
+    // The \Drupal\field\Hook\FieldHooks::configImportStepsAlter() method
+    // removes the field data prior to the configuration import, so the checks
+    // in :validate() are unnecessary.
     return [];
   }
 
@@ -92,7 +97,10 @@ class FieldUninstallValidator implements ConfigImportModuleUninstallValidatorInt
    *   An array of field storages for a specified module.
    */
   protected function getFieldStoragesByModule($module) {
-    return $this->fieldStorageConfigStorage->loadByProperties(['module' => $module, 'include_deleted' => TRUE]);
+    return $this->fieldStorageConfigStorage->loadByProperties([
+      'module' => $module,
+      'include_deleted' => TRUE,
+    ]);
   }
 
   /**

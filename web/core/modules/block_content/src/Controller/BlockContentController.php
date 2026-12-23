@@ -6,6 +6,8 @@ use Drupal\block_content\BlockContentTypeInterface;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Extension\ThemeHandlerInterface;
+use Drupal\Core\Routing\Attribute\Route;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -13,27 +15,6 @@ use Symfony\Component\HttpFoundation\Request;
  * Controller routines for custom block routes.
  */
 class BlockContentController extends ControllerBase {
-
-  /**
-   * The content block storage.
-   *
-   * @var \Drupal\Core\Entity\EntityStorageInterface
-   */
-  protected $blockContentStorage;
-
-  /**
-   * The content block type storage.
-   *
-   * @var \Drupal\Core\Entity\EntityStorageInterface
-   */
-  protected $blockContentTypeStorage;
-
-  /**
-   * The theme handler.
-   *
-   * @var \Drupal\Core\Extension\ThemeHandlerInterface
-   */
-  protected $themeHandler;
 
   /**
    * {@inheritdoc}
@@ -50,17 +31,18 @@ class BlockContentController extends ControllerBase {
   /**
    * Constructs a BlockContent object.
    *
-   * @param \Drupal\Core\Entity\EntityStorageInterface $block_content_storage
+   * @param \Drupal\Core\Entity\EntityStorageInterface $blockContentStorage
    *   The content block storage.
-   * @param \Drupal\Core\Entity\EntityStorageInterface $block_content_type_storage
+   * @param \Drupal\Core\Entity\EntityStorageInterface $blockContentTypeStorage
    *   The block type storage.
-   * @param \Drupal\Core\Extension\ThemeHandlerInterface $theme_handler
+   * @param \Drupal\Core\Extension\ThemeHandlerInterface $themeHandler
    *   The theme handler.
    */
-  public function __construct(EntityStorageInterface $block_content_storage, EntityStorageInterface $block_content_type_storage, ThemeHandlerInterface $theme_handler) {
-    $this->blockContentStorage = $block_content_storage;
-    $this->blockContentTypeStorage = $block_content_type_storage;
-    $this->themeHandler = $theme_handler;
+  public function __construct(
+    protected EntityStorageInterface $blockContentStorage,
+    protected EntityStorageInterface $blockContentTypeStorage,
+    protected ThemeHandlerInterface $themeHandler,
+  ) {
   }
 
   /**
@@ -75,6 +57,15 @@ class BlockContentController extends ControllerBase {
    *   A form array as expected by
    *   \Drupal\Core\Render\RendererInterface::render().
    */
+  #[Route(
+    path: '/block/add/{block_content_type}',
+    name: 'block_content.add_form',
+    title: static function (BlockContentTypeInterface $block_content_type) {
+      return new TranslatableMarkup('Add %type content block', ['%type' => $block_content_type->label()]);
+    },
+    requirements: ['_entity_create_access' => 'block_content:{block_content_type}'],
+    options: ['_admin_route' => TRUE],
+  )]
   public function addForm(BlockContentTypeInterface $block_content_type, Request $request) {
     $block = $this->blockContentStorage->create([
       'type' => $block_content_type->id(),
@@ -96,8 +87,14 @@ class BlockContentController extends ControllerBase {
    *
    * @return string
    *   The page title.
+   *
+   * @deprecated in drupal:11.5.0 and is removed from drupal:13.0.0. Use the
+   *   title closure on the route attribute instead.
+   *
+   * @see https://www.drupal.org/node/3614321
    */
   public function getAddFormTitle(BlockContentTypeInterface $block_content_type) {
+    @trigger_error('The ' . __METHOD__ . ' method is deprecated in drupal:11.5.0 and is removed from drupal:13.0.0. Use the title closure on the route attribute instead. See https://www.drupal.org/node/3614321', E_USER_DEPRECATED);
     return $this->t('Add %type content block', ['%type' => $block_content_type->label()]);
   }
 

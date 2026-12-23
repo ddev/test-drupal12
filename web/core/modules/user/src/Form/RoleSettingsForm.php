@@ -4,6 +4,8 @@ namespace Drupal\user\Form;
 
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Routing\Attribute\Route;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\user\RoleInterface;
 use Drupal\user\RoleStorageInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -11,23 +13,25 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 /**
  * Configure administrator role settings for this site.
  */
+#[Route(
+  path: '/admin/people/role-settings',
+  name: 'user.role.settings',
+  title: new TranslatableMarkup('Role settings'),
+  requirements: [
+    '_permission' => 'administer permissions',
+  ],
+)]
 class RoleSettingsForm extends FormBase {
-
-  /**
-   * The role storage used when changing the admin role.
-   *
-   * @var \Drupal\user\RoleStorageInterface
-   */
-  protected $roleStorage;
 
   /**
    * Constructs a \Drupal\user\Form\RoleSettingsForm object.
    *
-   * @param \Drupal\user\RoleStorageInterface $role_storage
+   * @param \Drupal\user\RoleStorageInterface $roleStorage
    *   The role storage.
    */
-  public function __construct(RoleStorageInterface $role_storage) {
-    $this->roleStorage = $role_storage;
+  public function __construct(
+    protected RoleStorageInterface $roleStorage,
+  ) {
   }
 
   /**
@@ -96,11 +100,11 @@ class RoleSettingsForm extends FormBase {
         ->condition('is_admin', TRUE)
         ->execute();
       foreach ($admin_roles as $rid) {
-        $this->roleStorage->load($rid)->setIsAdmin(FALSE)->save();
+        $this->roleStorage->loadOverrideFree($rid)->setIsAdmin(FALSE)->save();
       }
       $new_admin_role = $form_state->getValue('user_admin_role');
       if ($new_admin_role) {
-        $this->roleStorage->load($new_admin_role)->setIsAdmin(TRUE)->save();
+        $this->roleStorage->loadOverrideFree($new_admin_role)->setIsAdmin(TRUE)->save();
       }
       $this->messenger()->addStatus($this->t('The role settings have been updated.'));
     }

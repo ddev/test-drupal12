@@ -7,6 +7,7 @@ use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Http\Exception\CacheableBadRequestHttpException;
 use Drupal\Core\Http\Exception\CacheableHttpException;
 use Drupal\Core\Routing\EnhancerInterface;
+use Drupal\jsonapi\ResourceType\ResourceType;
 use Drupal\jsonapi\Routing\Routes;
 use Drupal\Core\Routing\RouteObjectInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -63,27 +64,23 @@ final class ResourceVersionRouteEnhancer implements EnhancerInterface {
   const VERSION_IDENTIFIER_VALIDATOR = '/^[a-z]+[a-z_]*[a-z]+:[a-zA-Z0-9\-]+(:[a-zA-Z0-9\-]+)*$/';
 
   /**
-   * The revision ID negotiator.
-   *
-   * @var \Drupal\jsonapi\Revisions\VersionNegotiator
-   */
-  protected $versionNegotiator;
-
-  /**
    * ResourceVersionRouteEnhancer constructor.
    *
-   * @param \Drupal\jsonapi\Revisions\VersionNegotiator $version_negotiator_manager
+   * @param \Drupal\jsonapi\Revisions\VersionNegotiator $versionNegotiator
    *   The version negotiator.
    */
-  public function __construct(VersionNegotiator $version_negotiator_manager) {
-    $this->versionNegotiator = $version_negotiator_manager;
+  public function __construct(
+    protected VersionNegotiator $versionNegotiator,
+  ) {
   }
 
   /**
    * {@inheritdoc}
    */
   public function enhance(array $defaults, Request $request) {
-    if (!Routes::isJsonApiRequest($defaults) || !($resource_type = Routes::getResourceTypeNameFromParameters($defaults))) {
+    // Routes added by other modules can specify a resource type route default
+    // that is not a ResourceType object, for example a plain string.
+    if (!Routes::isJsonApiRequest($defaults) || !(($resource_type = Routes::getResourceTypeNameFromParameters($defaults)) instanceof ResourceType)) {
       return $defaults;
     }
 
@@ -156,6 +153,12 @@ final class ResourceVersionRouteEnhancer implements EnhancerInterface {
       }
       // Whether the collection to be loaded should include only working copies.
       $defaults[static::WORKING_COPIES_REQUESTED] = $resource_version_identifier === $working_copy_identifier;
+      return $defaults;
+    }
+
+    // Routes added by other modules can be flagged as JSON:API routes without
+    // having an entity parameter.
+    if (!isset($defaults['entity'])) {
       return $defaults;
     }
 

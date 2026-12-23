@@ -22,20 +22,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class ConfigSingleExportForm extends FormBase {
 
   /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * The config storage.
-   *
-   * @var \Drupal\Core\Config\StorageInterface
-   */
-  protected $configStorage;
-
-  /**
    * Tracks the valid config entity type definitions.
    *
    * @var \Drupal\Core\Entity\EntityTypeInterface[]
@@ -45,14 +31,15 @@ class ConfigSingleExportForm extends FormBase {
   /**
    * Constructs a new ConfigSingleImportForm.
    *
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
-   * @param \Drupal\Core\Config\StorageInterface $config_storage
+   * @param \Drupal\Core\Config\StorageInterface $configStorage
    *   The config storage.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, StorageInterface $config_storage) {
-    $this->entityTypeManager = $entity_type_manager;
-    $this->configStorage = $config_storage;
+  public function __construct(
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected StorageInterface $configStorage,
+  ) {
   }
 
   /**
@@ -101,8 +88,8 @@ class ConfigSingleExportForm extends FormBase {
     (new Htmx())
       ->post($form_url)
       ->onlyMainContent()
-      ->select('*:has(>select[name="config_name"])')
-      ->target('*:has(>select[name="config_name"])')
+      ->select('[data-drupal-wrapper-selector="edit-config-name"]')
+      ->target('[data-drupal-wrapper-selector="edit-config-name"]')
       ->swap('outerHTML')
       ->applyTo($form['config_type']);
 
@@ -119,8 +106,8 @@ class ConfigSingleExportForm extends FormBase {
     (new Htmx())
       ->post($form_url)
       ->onlyMainContent()
-      ->select('[data-export-wrapper]')
-      ->target('[data-export-wrapper]')
+      ->select('[data-drupal-wrapper-selector="edit-export"]')
+      ->target('[data-drupal-wrapper-selector="edit-export"]')
       ->swap('outerHTML')
       ->applyTo($form['config_name']);
 
@@ -128,9 +115,6 @@ class ConfigSingleExportForm extends FormBase {
       '#title' => $this->t('Here is your configuration:'),
       '#type' => 'textarea',
       '#rows' => 24,
-      '#wrapper_attributes' => [
-        'data-export-wrapper' => TRUE,
-      ],
     ];
 
     $pushUrl = FALSE;
@@ -139,7 +123,7 @@ class ConfigSingleExportForm extends FormBase {
       $form = $this->updateConfigurationType($form, $form_state);
       // Also update the empty export element "out of band".
       (new Htmx())
-        ->swapOob('outerHTML:[data-export-wrapper]')
+        ->swapOob('outerHTML:[data-drupal-wrapper-selector="edit-export"]')
         ->applyTo($form['export'], '#wrapper_attributes');
       $pushUrl = Url::fromRoute('config.export_single', ['config_type' => $default_type, 'config_name' => '']);
     }

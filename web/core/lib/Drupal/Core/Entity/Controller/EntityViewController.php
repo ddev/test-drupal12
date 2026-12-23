@@ -16,30 +16,17 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class EntityViewController implements ContainerInjectionInterface, TrustedCallbackInterface {
 
   /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * The renderer service.
-   *
-   * @var \Drupal\Core\Render\RendererInterface
-   */
-  protected $renderer;
-
-  /**
    * Creates an EntityViewController object.
    *
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
    * @param \Drupal\Core\Render\RendererInterface $renderer
    *   The renderer service.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, RendererInterface $renderer) {
-    $this->entityTypeManager = $entity_type_manager;
-    $this->renderer = $renderer;
+  public function __construct(
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected RendererInterface $renderer,
+  ) {
   }
 
   /**
@@ -59,7 +46,7 @@ class EntityViewController implements ContainerInjectionInterface, TrustedCallba
    * entity type property 'enable_page_title_template'.
    * - FALSE (default): use the output of the related field formatter if it
    *   exists. This approach only works correctly for the node entity type and
-   *   with the 'string' formatter. In other cases it likely produces illegal
+   *   with the 'string' formatter. In other cases it likely produces invalid
    *   markup and possibly incorrect display. This option has been retained for
    *   backward-compatibility to support sites that expect attributes set on
    *   the field to propagate to the page title.

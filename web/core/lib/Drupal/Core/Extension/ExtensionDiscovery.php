@@ -2,7 +2,6 @@
 
 namespace Drupal\Core\Extension;
 
-use Drupal\Component\FileCache\FileCacheFactory;
 use Drupal\Core\DrupalKernel;
 use Drupal\Core\Extension\Discovery\RecursiveExtensionFilterCallback;
 use Drupal\Core\Site\Settings;
@@ -64,39 +63,6 @@ class ExtensionDiscovery {
   protected static $files = [];
 
   /**
-   * List of installation profile directories to additionally scan.
-   *
-   * @var array
-   */
-  protected $profileDirectories;
-
-  /**
-   * The app root for the current operation.
-   *
-   * @var string
-   */
-  protected $root;
-
-  /**
-   * The file cache object.
-   *
-   * @var \Drupal\Component\FileCache\FileCacheInterface
-   *
-   * @deprecated in drupal:11.2.0 and is removed from drupal:12.0.0. There is no
-   *   direct replacement.
-   *
-   * @see https://www.drupal.org/node/3490431
-   */
-  protected $fileCache;
-
-  /**
-   * The site path.
-   *
-   * @var string
-   */
-  protected $sitePath;
-
-  /**
    * The info parser.
    *
    * Reads .info.yml files efficiently.
@@ -114,18 +80,18 @@ class ExtensionDiscovery {
    *   Whether the info_parser should be used. Note this argument also
    *   determines if the deprecated file cache property is set to maintain BC in
    *   Drupal 11.
-   * @param string[] $profile_directories
+   * @param string[] $profileDirectories
    *   The available profile directories.
-   * @param string $site_path
+   * @param string $sitePath
    *   The path to the site.
    */
-  public function __construct(string $root, $use_info_parser = TRUE, ?array $profile_directories = NULL, ?string $site_path = NULL) {
-    $this->root = $root;
-    // @phpstan-ignore property.deprecated
-    $this->fileCache = $use_info_parser ? FileCacheFactory::get('extension_discovery') : NULL;
-    $this->profileDirectories = $profile_directories;
-    $this->sitePath = $site_path;
-    $this->infoParser = $use_info_parser ? new InfoParser($root) : NULL;
+  public function __construct(
+    protected string $root,
+    $use_info_parser = TRUE,
+    protected ?array $profileDirectories = NULL,
+    protected ?string $sitePath = NULL,
+  ) {
+    $this->infoParser = $use_info_parser ? new InfoParser($this->root) : NULL;
   }
 
   /**
@@ -158,8 +124,7 @@ class ExtensionDiscovery {
    * compatible with the current version of Drupal core.
    *
    * @param string $type
-   *   The extension type to search for. One of 'profile', 'module', 'theme', or
-   *   'theme_engine'.
+   *   The extension type to search for. One of 'profile', 'module', 'theme'.
    * @param bool $include_tests
    *   (optional) Whether to explicitly include or exclude test extensions. By
    *   default, test extensions are only discovered when in a test environment.
@@ -493,14 +458,7 @@ class ExtensionDiscovery {
       $pathname = $dir_prefix . $fileinfo->getSubPathname();
 
       // Determine whether the extension has a main extension file.
-      // For theme engines, the file extension is .engine.
-      if ($type == 'theme_engine') {
-        $filename = $name . '.engine';
-      }
-      // For profiles/modules/themes, it is the extension type.
-      else {
-        $filename = $name . '.' . $type;
-      }
+      $filename = $name . '.' . $type;
       if (!file_exists($this->root . '/' . dirname($pathname) . '/' . $filename)) {
         $filename = NULL;
       }

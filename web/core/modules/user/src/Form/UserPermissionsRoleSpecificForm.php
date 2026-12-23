@@ -3,6 +3,8 @@
 namespace Drupal\user\Form;
 
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Routing\Attribute\Route;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\user\RoleInterface;
 
 /**
@@ -10,6 +12,14 @@ use Drupal\user\RoleInterface;
  *
  * @internal
  */
+#[Route(
+  path: '/admin/people/permissions/{user_role}',
+  name: 'entity.user_role.edit_permissions_form',
+  title: new TranslatableMarkup('Edit role'),
+  requirements: [
+    '_entity_access' => 'user_role.update',
+  ],
+)]
 class UserPermissionsRoleSpecificForm extends UserPermissionsForm {
 
   /**

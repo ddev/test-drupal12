@@ -41,27 +41,6 @@ class DynamicPageCacheSubscriber implements EventSubscriberInterface {
   const HEADER = 'X-Drupal-Dynamic-Cache';
 
   /**
-   * A request policy rule determining the cacheability of a response.
-   *
-   * @var \Drupal\Core\PageCache\RequestPolicyInterface
-   */
-  protected $requestPolicy;
-
-  /**
-   * A response policy rule determining the cacheability of the response.
-   *
-   * @var \Drupal\Core\PageCache\ResponsePolicyInterface
-   */
-  protected $responsePolicy;
-
-  /**
-   * The variation cache.
-   *
-   * @var \Drupal\Core\Cache\VariationCacheInterface
-   */
-  protected $cache;
-
-  /**
    * The default cache contexts to vary every cache item by.
    *
    * @var string[]
@@ -78,20 +57,6 @@ class DynamicPageCacheSubscriber implements EventSubscriberInterface {
   ];
 
   /**
-   * The cache contexts manager service.
-   *
-   * @var \Drupal\Core\Cache\Context\CacheContextsManager
-   */
-  protected $cacheContextsManager;
-
-  /**
-   * The renderer configuration array.
-   *
-   * @var array
-   */
-  protected $rendererConfig;
-
-  /**
    * Internal cache of request policy results.
    *
    * @var \SplObjectStorage
@@ -101,23 +66,24 @@ class DynamicPageCacheSubscriber implements EventSubscriberInterface {
   /**
    * Constructs a new DynamicPageCacheSubscriber object.
    *
-   * @param \Drupal\Core\PageCache\RequestPolicyInterface $request_policy
+   * @param \Drupal\Core\PageCache\RequestPolicyInterface $requestPolicy
    *   A policy rule determining the cacheability of a request.
-   * @param \Drupal\Core\PageCache\ResponsePolicyInterface $response_policy
+   * @param \Drupal\Core\PageCache\ResponsePolicyInterface $responsePolicy
    *   A policy rule determining the cacheability of the response.
    * @param \Drupal\Core\Cache\VariationCacheInterface $cache
    *   The variation cache.
-   * @param \Drupal\Core\Cache\Context\CacheContextsManager $cache_contexts_manager
+   * @param \Drupal\Core\Cache\Context\CacheContextsManager $cacheContextsManager
    *   The cache contexts manager service.
-   * @param array $renderer_config
+   * @param array $rendererConfig
    *   The renderer configuration array.
    */
-  public function __construct(RequestPolicyInterface $request_policy, ResponsePolicyInterface $response_policy, VariationCacheInterface $cache, CacheContextsManager $cache_contexts_manager, array $renderer_config) {
-    $this->requestPolicy = $request_policy;
-    $this->responsePolicy = $response_policy;
-    $this->cache = $cache;
-    $this->cacheContextsManager = $cache_contexts_manager;
-    $this->rendererConfig = $renderer_config;
+  public function __construct(
+    protected RequestPolicyInterface $requestPolicy,
+    protected ResponsePolicyInterface $responsePolicy,
+    protected VariationCacheInterface $cache,
+    protected CacheContextsManager $cacheContextsManager,
+    protected array $rendererConfig,
+  ) {
     $this->requestPolicyResults = new \SplObjectStorage();
   }
 
@@ -162,6 +128,26 @@ class DynamicPageCacheSubscriber implements EventSubscriberInterface {
       return;
     }
 
+    // Don't cache the response if Dynamic Page Cache's request subscriber did
+    // not fire, because that means it is impossible to have a Dynamic Page
+    // Cache hit. This can happen when the main request is for example a 403 or
+    // 404, in which case a subrequest is performed by the router. In that case,
+    // it is the subrequest's response that is cached by Dynamic Page Cache,
+    // because the routing happens in a request subscriber earlier than Dynamic
+    // Page Cache's and immediately sets a response, i.e. the one returned by
+    // the subrequest, and thus causes Dynamic Page Cache's request subscriber
+    // to not fire for the main request.
+    // @see \Drupal\Core\Routing\AccessAwareRouter::checkAccess()
+    // @see \Drupal\Core\EventSubscriber\DefaultExceptionHtmlSubscriber::on403()
+    $request = $event->getRequest();
+    if (!isset($this->requestPolicyResults[$request])) {
+      $sub_request_status = $response->headers->has(self::HEADER)
+        ? ', sub-request: ' . $response->headers->get(self::HEADER)
+        : '';
+      $response->headers->set(self::HEADER, "UNCACHEABLE ({$response->getStatusCode()}$sub_request_status)");
+      return;
+    }
+
     // Dynamic Page Cache only works with cacheable responses. It does not work
     // with plain Response objects. (Dynamic Page Cache needs to be able to
     // access and modify the cacheability metadata associated with the
@@ -180,22 +166,6 @@ class DynamicPageCacheSubscriber implements EventSubscriberInterface {
     if (!$this->shouldCacheResponse($response)) {
       // The response is uncacheable, mark it as such.
       $response->headers->set(self::HEADER, 'UNCACHEABLE (poor cacheability)');
-      return;
-    }
-
-    // Don't cache the response if Dynamic Page Cache's request subscriber did
-    // not fire, because that means it is impossible to have a Dynamic Page
-    // Cache hit. This can happen when the master request is for example a 403
-    // or 404, in which case a subrequest is performed by the router. In that
-    // case, it is the subrequest's response that is cached by Dynamic Page
-    // Cache, because the routing happens in a request subscriber earlier than
-    // Dynamic Page Cache's and immediately sets a response, i.e. the one
-    // returned by the subrequest, and thus causes Dynamic Page Cache's request
-    // subscriber to not fire for the master request.
-    // @see \Drupal\Core\Routing\AccessAwareRouter::checkAccess()
-    // @see \Drupal\Core\EventSubscriber\DefaultExceptionHtmlSubscriber::on403()
-    $request = $event->getRequest();
-    if (!isset($this->requestPolicyResults[$request])) {
       return;
     }
 

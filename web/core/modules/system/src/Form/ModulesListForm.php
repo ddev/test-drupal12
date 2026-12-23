@@ -41,55 +41,6 @@ class ModulesListForm extends FormBase {
   use ModulesEnabledTrait;
 
   /**
-   * The current user.
-   *
-   * @var \Drupal\Core\Session\AccountInterface
-   */
-  protected $currentUser;
-
-  /**
-   * The module handler service.
-   *
-   * @var \Drupal\Core\Extension\ModuleHandlerInterface
-   */
-  protected $moduleHandler;
-
-  /**
-   * The expirable key value store.
-   *
-   * @var \Drupal\Core\KeyValueStore\KeyValueStoreExpirableInterface
-   */
-  protected $keyValueExpirable;
-
-  /**
-   * The module installer.
-   *
-   * @var \Drupal\Core\Extension\ModuleInstallerInterface
-   */
-  protected $moduleInstaller;
-
-  /**
-   * The permission handler.
-   *
-   * @var \Drupal\user\PermissionHandlerInterface
-   */
-  protected $permissionHandler;
-
-  /**
-   * The module extension list.
-   *
-   * @var \Drupal\Core\Extension\ModuleExtensionList
-   */
-  protected $moduleExtensionList;
-
-  /**
-   * The access manager.
-   *
-   * @var \Drupal\Core\Access\AccessManagerInterface
-   */
-  protected $accessManager;
-
-  /**
    * {@inheritdoc}
    */
   public static function create(ContainerInterface $container) {
@@ -107,29 +58,30 @@ class ModulesListForm extends FormBase {
   /**
    * Constructs a ModulesListForm object.
    *
-   * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler.
-   * @param \Drupal\Core\Extension\ModuleInstallerInterface $module_installer
+   * @param \Drupal\Core\Extension\ModuleInstallerInterface $moduleInstaller
    *   The module installer.
-   * @param \Drupal\Core\KeyValueStore\KeyValueStoreExpirableInterface $key_value_expirable
+   * @param \Drupal\Core\KeyValueStore\KeyValueStoreExpirableInterface $keyValueExpirable
    *   The key value expirable factory.
-   * @param \Drupal\Core\Access\AccessManagerInterface $access_manager
+   * @param \Drupal\Core\Access\AccessManagerInterface $accessManager
    *   Access manager.
-   * @param \Drupal\Core\Session\AccountInterface $current_user
+   * @param \Drupal\Core\Session\AccountInterface $currentUser
    *   The current user.
-   * @param \Drupal\user\PermissionHandlerInterface $permission_handler
+   * @param \Drupal\user\PermissionHandlerInterface $permissionHandler
    *   The permission handler.
-   * @param \Drupal\Core\Extension\ModuleExtensionList $extension_list_module
+   * @param \Drupal\Core\Extension\ModuleExtensionList $moduleExtensionList
    *   The module extension list.
    */
-  public function __construct(ModuleHandlerInterface $module_handler, ModuleInstallerInterface $module_installer, KeyValueStoreExpirableInterface $key_value_expirable, AccessManagerInterface $access_manager, AccountInterface $current_user, PermissionHandlerInterface $permission_handler, ModuleExtensionList $extension_list_module) {
-    $this->moduleExtensionList = $extension_list_module;
-    $this->moduleHandler = $module_handler;
-    $this->moduleInstaller = $module_installer;
-    $this->keyValueExpirable = $key_value_expirable;
-    $this->accessManager = $access_manager;
-    $this->currentUser = $current_user;
-    $this->permissionHandler = $permission_handler;
+  public function __construct(
+    protected ModuleHandlerInterface $moduleHandler,
+    protected ModuleInstallerInterface $moduleInstaller,
+    protected KeyValueStoreExpirableInterface $keyValueExpirable,
+    protected AccessManagerInterface $accessManager,
+    protected AccountInterface $currentUser,
+    protected PermissionHandlerInterface $permissionHandler,
+    protected ModuleExtensionList $moduleExtensionList,
+  ) {
   }
 
   /**
@@ -417,6 +369,10 @@ class ModulesListForm extends FormBase {
     ];
 
     $data = $this->moduleExtensionList->getList();
+
+    // Determine the modules the user explicitly requested: required modules
+    // that are not yet installed, plus any that were selected on the form.
+    $selected = [];
     foreach ($data as $name => $module) {
       // If the module is installed there is nothing to do.
       if ($this->moduleHandler->moduleExists($name)) {
@@ -424,36 +380,29 @@ class ModulesListForm extends FormBase {
       }
       // Required modules have to be installed.
       if (!empty($module->required)) {
-        $modules['install'][$name] = $module->info['name'];
+        $selected[$name] = $module->info['name'];
       }
       // Selected modules should be installed.
       elseif (($checkbox = $form_state->getValue(['modules', $name], FALSE)) && $checkbox['enable']) {
-        $info = $data[$name]->info;
-        $modules['install'][$name] = $info['name'];
-        // Identify non-stable modules.
-        $lifecycle = $info[ExtensionLifecycle::LIFECYCLE_IDENTIFIER];
-        if ($lifecycle !== ExtensionLifecycle::STABLE) {
-          $modules['non_stable'][$name] = $info['name'];
-        }
+        $selected[$name] = $data[$name]->info['name'];
       }
     }
 
-    // Add all dependencies to a list.
-    foreach ($modules['install'] as $module => $value) {
-      foreach (array_keys($data[$module]->requires) as $dependency) {
-        if (!isset($modules['install'][$dependency]) && !$this->moduleHandler->moduleExists($dependency)) {
-          $dependency_info = $data[$dependency]->info;
-          $modules['dependencies'][$module][$dependency] = $dependency_info['name'];
-          $modules['install'][$dependency] = $dependency_info['name'];
+    $selected = array_keys($selected);
 
-          // Identify non-stable modules.
-          $lifecycle = $dependency_info[ExtensionLifecycle::LIFECYCLE_IDENTIFIER];
-          if ($lifecycle !== ExtensionLifecycle::STABLE) {
-            $modules['non_stable'][$dependency] = $dependency_info['name'];
-          }
-        }
-      }
-    }
+    // Resolve the full set of modules that will be installed, including any
+    // dependencies pulled in automatically. This uses the same resolution as
+    // the module installer, so the confirmation form reflects exactly what
+    // will be installed. The explicitly selected modules are listed first,
+    // followed by the dependencies pulled in automatically, which is the order
+    // users expect to see on the confirmation form.
+    $resolved = $this->moduleInstaller->getModulesToInstall($selected);
+    $ordered = array_merge(
+      array_intersect($selected, $resolved),
+      array_diff($resolved, $selected),
+    );
+    $modules = $this->classifyByStability($ordered, $modules, $data);
+    $modules = $this->groupDependenciesByParent($selected, $modules, $data);
 
     // Make sure the install API is available.
     include_once DRUPAL_ROOT . '/core/includes/install.inc';
@@ -515,6 +464,56 @@ class ModulesListForm extends FormBase {
         return;
       }
     }
+  }
+
+  /**
+   * Classifies modules into stable and non-stable.
+   *
+   * @param array $ordered
+   *   The list of ordered module names.
+   * @param array $modules
+   *   The modules data structure.
+   * @param array $data
+   *   The module extension list data.
+   *
+   * @return array
+   *   The existing modules array containing 'install' and 'non_stable' keys.
+   */
+  protected function classifyByStability(array $ordered, array $modules, array $data): array {
+    foreach ($ordered as $name) {
+      $info = $data[$name]->info;
+      $modules['install'][$name] = $info['name'];
+      // Identify non-stable modules.
+      if ($info[ExtensionLifecycle::LIFECYCLE_IDENTIFIER] !== ExtensionLifecycle::STABLE) {
+        $modules['non_stable'][$name] = $info['name'];
+      }
+    }
+    return $modules;
+  }
+
+  /**
+   * Group added dependencies under the modules that require them.
+   *
+   * @param array $selected
+   *   The selected modules.
+   * @param mixed $modules
+   *   The modules array.
+   * @param array $data
+   *   The module extension list data.
+   *
+   * @return array
+   *   The modules array.
+   */
+  protected function groupDependenciesByParent($selected, $modules, $data): array {
+    $added_dependencies = array_diff_key($modules['install'], array_flip($selected));
+    foreach (array_keys($modules['install']) as $module) {
+      foreach (array_keys($data[$module]->requires) as $dependency) {
+        if (isset($added_dependencies[$dependency])) {
+          $modules['dependencies'][$module][$dependency] = $modules['install'][$dependency];
+        }
+      }
+    }
+    return $modules;
   }
 
 }

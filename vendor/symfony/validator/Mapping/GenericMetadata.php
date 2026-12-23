@@ -63,48 +63,23 @@ class GenericMetadata implements MetadataInterface
      */
     private int $autoMappingStrategy = AutoMappingStrategy::NONE;
 
+    /**
+     * The groups that trigger the cascade, when it is not triggered unconditionally.
+     *
+     * @var string[]|null
+     */
+    private ?array $cascadeGroups = null;
+
     public function __serialize(): array
     {
-        if (self::class === (new \ReflectionMethod($this, '__sleep'))->class || self::class !== (new \ReflectionMethod($this, '__serialize'))->class) {
-            return array_filter([
-                'constraints' => $this->constraints,
-                'constraintsByGroup' => $this->constraintsByGroup,
-                'cascadingStrategy' => CascadingStrategy::NONE !== $this->cascadingStrategy ? $this->cascadingStrategy : null,
-                'traversalStrategy' => TraversalStrategy::NONE !== $this->traversalStrategy ? $this->traversalStrategy : null,
-                'autoMappingStrategy' => AutoMappingStrategy::NONE !== $this->autoMappingStrategy ? $this->autoMappingStrategy : null,
-            ]);
-        }
-
-        trigger_deprecation('symfony/validator', '7.4', 'Implementing "%s::__sleep()" is deprecated, use "__serialize()" instead.', get_debug_type($this));
-
-        $data = [];
-        foreach ($this->__sleep() as $key) {
-            try {
-                if (($r = new \ReflectionProperty($this, $key))->isInitialized($this)) {
-                    $data[$key] = $r->getValue($this);
-                }
-            } catch (\ReflectionException) {
-                $data[$key] = $this->$key;
-            }
-        }
-
-        return $data;
-    }
-
-    /**
-     * @deprecated since Symfony 7.4, will be replaced by `__serialize()` in 8.0
-     */
-    public function __sleep(): array
-    {
-        trigger_deprecation('symfony/validator', '7.4', 'Calling "%s::__sleep()" is deprecated, use "__serialize()" instead.', get_debug_type($this));
-
-        return [
-            'constraints',
-            'constraintsByGroup',
-            'cascadingStrategy',
-            'traversalStrategy',
-            'autoMappingStrategy',
-        ];
+        return array_filter([
+            'constraints' => $this->constraints,
+            'constraintsByGroup' => $this->constraintsByGroup,
+            'cascadingStrategy' => CascadingStrategy::NONE !== $this->cascadingStrategy ? $this->cascadingStrategy : null,
+            'traversalStrategy' => TraversalStrategy::NONE !== $this->traversalStrategy ? $this->traversalStrategy : null,
+            'autoMappingStrategy' => AutoMappingStrategy::NONE !== $this->autoMappingStrategy ? $this->autoMappingStrategy : null,
+            'cascadeGroups' => $this->cascadeGroups,
+        ]);
     }
 
     public function __clone()
@@ -141,9 +116,10 @@ class GenericMetadata implements MetadataInterface
             throw new ConstraintDefinitionException(\sprintf('The constraint "%s" can only be put on classes. Please use "Symfony\Component\Validator\Constraints\Valid" instead.', get_debug_type($constraint)));
         }
 
-        if ($constraint instanceof Valid && null === $constraint->groups) {
+        if ($constraint instanceof Valid && (null === $constraint->groups || !$constraint->restrictGroups)) {
             $this->cascadingStrategy = CascadingStrategy::CASCADE;
             $this->traversalStrategy = $constraint->traverse ? TraversalStrategy::IMPLICIT : TraversalStrategy::NONE;
+            $this->cascadeGroups = $constraint->groups;
 
             // The constraint is not added
             return $this;
@@ -209,6 +185,16 @@ class GenericMetadata implements MetadataInterface
     public function findConstraints(string $group): array
     {
         return $this->constraintsByGroup[$group] ?? [];
+    }
+
+    /**
+     * Returns the groups that trigger the cascade, or null when it is triggered unconditionally.
+     *
+     * @return string[]|null
+     */
+    public function getCascadeGroups(): ?array
+    {
+        return $this->cascadeGroups;
     }
 
     public function getCascadingStrategy(): int

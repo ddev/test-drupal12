@@ -73,6 +73,13 @@ class ExecutionContext implements ExecutionContextInterface
     private ?Constraint $constraint = null;
 
     /**
+     * The groups that nested objects are validated against.
+     *
+     * @var string[]|null
+     */
+    private ?array $cascadedGroups = null;
+
+    /**
      * Stores which objects have been validated in which group.
      *
      * @var bool[][]
@@ -129,6 +136,14 @@ class ExecutionContext implements ExecutionContextInterface
     public function setConstraint(Constraint $constraint): void
     {
         $this->constraint = $constraint;
+    }
+
+    /**
+     * @param string[]|null $cascadedGroups
+     */
+    public function setCascadedGroups(?array $cascadedGroups): void
+    {
+        $this->cascadedGroups = $cascadedGroups;
     }
 
     public function addViolation(string|\Stringable $message, array $parameters = []): void
@@ -207,6 +222,14 @@ class ExecutionContext implements ExecutionContextInterface
         return $this->constraint;
     }
 
+    /**
+     * @return string[]|null
+     */
+    public function getCascadedGroups(): ?array
+    {
+        return $this->cascadedGroups;
+    }
+
     public function getClassName(): ?string
     {
         return $this->metadata instanceof MemberMetadata || $this->metadata instanceof ClassMetadataInterface ? $this->metadata->getClassName() : null;
@@ -262,7 +285,7 @@ class ExecutionContext implements ExecutionContextInterface
     public function generateCacheKey(object $object): string
     {
         if (!isset($this->cachedObjectsRefs[$object])) {
-            $this->cachedObjectsRefs[$object] = spl_object_hash($object);
+            $this->cachedObjectsRefs[$object] = spl_object_id($object);
         }
 
         return $this->cachedObjectsRefs[$object];

@@ -125,18 +125,6 @@ abstract class QueryBase implements QueryInterface {
   protected $pager = [];
 
   /**
-   * List of potential namespaces of the classes belonging to this query.
-   *
-   * @var array
-   */
-  protected $namespaces = [];
-
-  /**
-   * Defines how the conditions on the query need to match.
-   */
-  protected string $conjunction;
-
-  /**
    * Constructs this object.
    *
    * @param \Drupal\Core\Entity\EntityTypeInterface $entity_type
@@ -147,14 +135,16 @@ abstract class QueryBase implements QueryInterface {
    * @param array $namespaces
    *   List of potential namespaces of the classes belonging to this query.
    */
-  public function __construct(EntityTypeInterface $entity_type, $conjunction, array $namespaces) {
+  public function __construct(
+    EntityTypeInterface $entity_type,
+    protected string $conjunction,
+    protected array $namespaces,
+  ) {
     $this->entityTypeId = $entity_type->id();
     $this->entityType = $entity_type;
-    $this->conjunction = $conjunction;
-    $this->namespaces = $namespaces;
-    $this->condition = $this->conditionGroupFactory($conjunction);
+    $this->condition = $this->conditionGroupFactory($this->conjunction);
     if ($this instanceof QueryAggregateInterface) {
-      $this->conditionAggregate = $this->conditionAggregateGroupFactory($conjunction);
+      $this->conditionAggregate = $this->conditionAggregateGroupFactory($this->conjunction);
     }
   }
 
@@ -343,10 +333,13 @@ abstract class QueryBase implements QueryInterface {
   }
 
   /**
-   * Makes sure that the Condition object is cloned as well.
+   * Makes sure that condition objects are cloned as well.
    */
   public function __clone() {
     $this->condition = clone $this->condition;
+    if (isset($this->conditionAggregate)) {
+      $this->conditionAggregate = clone $this->conditionAggregate;
+    }
   }
 
   /**
@@ -367,15 +360,15 @@ abstract class QueryBase implements QueryInterface {
   /**
    * {@inheritdoc}
    */
-  public function hasAllTags() {
-    return !(bool) array_diff(func_get_args(), array_keys($this->alterTags));
+  public function hasAllTags(string ...$tags) {
+    return !(bool) array_diff($tags, array_keys($this->alterTags));
   }
 
   /**
    * {@inheritdoc}
    */
-  public function hasAnyTag() {
-    return (bool) array_intersect(func_get_args(), array_keys($this->alterTags));
+  public function hasAnyTag(string ...$tags) {
+    return (bool) array_intersect($tags, array_keys($this->alterTags));
   }
 
   /**

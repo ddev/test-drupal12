@@ -1,5 +1,13 @@
 # Changelog
 
+### 3.2.2 2026-11-04
+
+* PHP 8.6
+
+### 3.2.1 2026-03-28
+
+* Allow Symfony 8 and add Symfony version matrix to CI (#73)
+
 ### 3.2.0 2025-11-14
 
 * PHP 8.5

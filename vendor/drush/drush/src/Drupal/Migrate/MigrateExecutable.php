@@ -17,6 +17,7 @@ use Drupal\migrate\MigrateExecutable as MigrateExecutableBase;
 use Drupal\migrate\MigrateMessageInterface;
 use Drupal\migrate\MigrateSkipRowException;
 use Drupal\migrate\Plugin\MigrateIdMapInterface;
+use Drupal\migrate\Plugin\migrate\source\SourcePluginBase;
 use Drupal\migrate\Plugin\MigrationInterface;
 use Drush\Drupal\Migrate\MigrateEvents as MigrateRunnerEvents;
 use Symfony\Component\Console\Helper\ProgressBar;
@@ -25,11 +26,6 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 class MigrateExecutable extends MigrateExecutableBase
 {
-    /**
-     * The Symfony console output.
-     */
-    protected OutputInterface $output;
-
     /**
      * Counters of map statuses.
      */
@@ -71,7 +67,11 @@ class MigrateExecutable extends MigrateExecutableBase
     protected array $idlist;
 
     /**
-     * List of all source IDs that are found in source during this migration.
+     * All source IDs found in source during this migration.
+     *
+     * Keyed by sourceIdKey(), so handleMissingSourceRows() can look them up.
+     *
+     * @var array<string, true>
      */
     protected array $allSourceIdValues = [];
 
@@ -95,12 +95,12 @@ class MigrateExecutable extends MigrateExecutableBase
     /**
      * Whether to delete rows missing from source after an import.
      */
-    protected bool $deleteMissingSourceRows;
+    protected bool $deleteMissingSourceRows = false;
 
     /**
      * Static cached ID map.
      */
-    protected ?MigrateIdMapFilter $idMap;
+    protected ?MigrateIdMapFilter $idMap = null;
 
     /**
      * If the execution exposes a progress bar.
@@ -110,12 +110,12 @@ class MigrateExecutable extends MigrateExecutableBase
     /**
      * The Symfony progress bar.
      */
-    protected ?ProgressBar $progressBar;
+    protected ?ProgressBar $progressBar = null;
 
     /**
      * Constructs a new migrate executable instance.
      */
-    public function __construct(MigrationInterface $migration, MigrateMessageInterface $message, OutputInterface $output, array $options = [])
+    public function __construct(MigrationInterface $migration, MigrateMessageInterface $message, protected OutputInterface $output, array $options = [])
     {
         Timer::start('migrate:' . $migration->getPluginId());
 
@@ -133,8 +133,6 @@ class MigrateExecutable extends MigrateExecutableBase
         $this->idlist = MigrateUtils::parseIdList($options['idlist']);
 
         parent::__construct($migration, $message);
-
-        $this->output = $output;
         $this->limit = $options['limit'];
         $this->feedback = $options['feedback'] ? intval($options['feedback']) : null;
         $this->showTimestamp = $options['timestamp'];
@@ -152,23 +150,60 @@ class MigrateExecutable extends MigrateExecutableBase
         // - The migration source plugin is configured to skip count.
         $this->exposeProgressBar = $options['progress'] && !$this->feedback && empty($migration->getSourceConfiguration()['skip_count']);
 
-        $this->listeners[MigrateEvents::MAP_SAVE] = [$this, 'onMapSave'];
-        $this->listeners[MigrateEvents::PRE_IMPORT] = [$this, 'onPreImport'];
-        $this->listeners[MigrateEvents::POST_IMPORT] = [$this, 'onPostImport'];
-        $this->listeners[MigrateEvents::MAP_DELETE] = [$this, 'onMapDelete'];
-        $this->listeners[MigrateEvents::PRE_ROLLBACK] = [$this, 'onPreRollback'];
-        $this->listeners[MigrateEvents::POST_ROLLBACK] = [$this, 'onPostRollback'];
-        $this->listeners[MigrateEvents::PRE_ROW_SAVE] = [$this, 'onPreRowSave'];
-        $this->listeners[MigrateEvents::POST_ROW_SAVE] = [$this, 'onPostRowSave'];
-        $this->listeners[MigrateEvents::POST_ROW_DELETE] = [$this, 'onPostRowDelete'];
-        $this->listeners[MigrateRunnerEvents::DRUSH_MIGRATE_PREPARE_ROW] = [$this, 'onPrepareRow'];
-        $this->listeners[MigrateMissingSourceRowsEvent::class] = [$this, 'onMissingSourceRows'];
+        $this->listeners[MigrateEvents::MAP_SAVE] = $this->onMapSave(...);
+        $this->listeners[MigrateEvents::PRE_IMPORT] = $this->onPreImport(...);
+        $this->listeners[MigrateEvents::POST_IMPORT] = $this->onPostImport(...);
+        $this->listeners[MigrateEvents::MAP_DELETE] = $this->onMapDelete(...);
+        $this->listeners[MigrateEvents::PRE_ROLLBACK] = $this->onPreRollback(...);
+        $this->listeners[MigrateEvents::POST_ROLLBACK] = $this->onPostRollback(...);
+        $this->listeners[MigrateEvents::PRE_ROW_SAVE] = $this->onPreRowSave(...);
+        $this->listeners[MigrateEvents::POST_ROW_SAVE] = $this->onPostRowSave(...);
+        $this->listeners[MigrateEvents::POST_ROW_DELETE] = $this->onPostRowDelete(...);
+        $this->listeners[MigrateRunnerEvents::DRUSH_MIGRATE_PREPARE_ROW] = $this->onPrepareRow(...);
+        $this->listeners[MigrateMissingSourceRowsEvent::class] = $this->onMissingSourceRows(...);
 
         $eventDispatcher = $this->getEventDispatcher();
         assert($eventDispatcher instanceof EventDispatcherInterface);
         foreach ($this->listeners as $event => $listener) {
             $eventDispatcher->addListener($event, $listener);
         }
+
+        if (!$this->interceptPrepareRow($migration) && $this->deleteMissingSourceRows) {
+            throw new \RuntimeException(sprintf(
+                "Cannot use --delete: the source plugin of the '%s' migration does not extend %s, so Drush cannot track which source rows still exist.",
+                $migration->id(),
+                SourcePluginBase::class,
+            ));
+        }
+    }
+
+    /**
+     * Routes 'migrate_prepare_row' hook invocations to the Drush event.
+     *
+     * Swaps the source plugin's lazy module handler for a decorator that
+     * dispatches MigrateEvents::DRUSH_MIGRATE_PREPARE_ROW for every scanned
+     * source row, including rows skipped by track_changes/high-water. The
+     * interception is per-instance and in-memory; unlike the former
+     * compile-time hook registration it cannot leak into the hook lists that
+     * Drupal >= 11.3 persists in shared keyvalue storage.
+     *
+     * @return bool
+     *   Whether the interception could be attached.
+     */
+    private function interceptPrepareRow(MigrationInterface $migration): bool
+    {
+        $source = $migration->getSourcePlugin();
+        if (!$source instanceof SourcePluginBase) {
+            return false;
+        }
+        $property = new \ReflectionProperty(SourcePluginBase::class, 'moduleHandler');
+        $moduleHandler = $property->getValue($source) ?? \Drupal::moduleHandler();
+        if (!$moduleHandler instanceof MigratePrepareRowModuleHandler) {
+            $eventDispatcher = $this->getEventDispatcher();
+            assert($eventDispatcher instanceof EventDispatcherInterface);
+            $property->setValue($source, new MigratePrepareRowModuleHandler($moduleHandler, $eventDispatcher));
+        }
+        return true;
     }
 
     /**
@@ -236,6 +271,24 @@ class MigrateExecutable extends MigrateExecutableBase
      */
     protected function handleMissingSourceRows(MigrationInterface $migration): void
     {
+        // Zero observed rows with a non-empty source means the prepare-row
+        // interception is broken: every destination row would be considered
+        // missing and rolled back. Fail loudly instead.
+        // @see https://github.com/drush-ops/drush/issues/6595
+        if ($this->allSourceIdValues === [] && (clone $migration->getSourcePlugin())->count() > 0) {
+            // SqlBase sources that can join the map table only return the rows
+            // that still need importing, so an up-to-date migration observes no
+            // rows at all. Without --delete nothing would be rolled back, so
+            // skip the detection instead of failing.
+            if (!$this->deleteMissingSourceRows) {
+                return;
+            }
+            throw new \RuntimeException(sprintf(
+                "No source rows were observed during the '%s' import, but the source is not empty. Refusing to detect missing source rows; nothing was rolled back.",
+                $migration->id(),
+            ));
+        }
+
         $idMap = $migration->getIdMap();
         $idMap->rewind();
 
@@ -243,7 +296,7 @@ class MigrateExecutable extends MigrateExecutableBase
         $destinationIds = [];
         while ($idMap->valid()) {
             $mapSourceId = $idMap->currentSource();
-            if (!in_array($mapSourceId, $this->allSourceIdValues)) {
+            if (!isset($this->allSourceIdValues[static::sourceIdKey($mapSourceId)])) {
                 $destinationIds[] = $idMap->currentDestination();
             }
             $idMap->next();
@@ -253,6 +306,20 @@ class MigrateExecutable extends MigrateExecutableBase
             $missingSourceEvent = new MigrateMissingSourceRowsEvent($migration, $destinationIds);
             $this->getEventDispatcher()->dispatch($missingSourceEvent);
         }
+    }
+
+    /**
+     * Builds the lookup key of a source ID, for $allSourceIdValues.
+     *
+     * A keyed lookup instead of in_array() keeps handleMissingSourceRows()
+     * linear: with in_array() it is quadratic in the number of rows and takes
+     * many minutes after an import of 100K+ rows.
+     *
+     * @see https://github.com/drush-ops/drush/issues/5765
+     */
+    protected static function sourceIdKey(array $sourceIdValues): string
+    {
+        return implode("\x1F", array_values($sourceIdValues));
     }
 
     /**
@@ -420,11 +487,7 @@ class MigrateExecutable extends MigrateExecutableBase
     public function onPreRowSave(MigratePreRowSaveEvent $event): void
     {
         $idMap = $event->getRow()->getIdMap();
-        if (!empty($idMap['destid1'])) {
-            $this->preExistingItem = true;
-        } else {
-            $this->preExistingItem = false;
-        }
+        $this->preExistingItem = !empty($idMap['destid1']);
     }
 
     /**
@@ -446,7 +509,7 @@ class MigrateExecutable extends MigrateExecutableBase
      */
     public function onPostRowDelete(MigrateRowDeleteEvent $event): void
     {
-        if ($this->feedback && ($this->deleteCounter) && $this->deleteCounter % $this->feedback == 0) {
+        if ($this->feedback && ($this->deleteCounter) && $this->deleteCounter % $this->feedback === 0) {
             $this->rollbackFeedbackMessage(false);
             $this->resetCounters();
         }
@@ -480,7 +543,7 @@ class MigrateExecutable extends MigrateExecutableBase
 
         // Collect all Source ID values so that we can handle missing source
         // rows post import.
-        $this->allSourceIdValues[] = $sourceId;
+        $this->allSourceIdValues[static::sourceIdKey($sourceId)] = true;
 
         if ($this->feedback && $this->counter && $this->counter % $this->feedback === 0) {
             $this->importFeedbackMessage(false);

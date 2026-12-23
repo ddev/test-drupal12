@@ -11,8 +11,13 @@
 
 namespace Symfony\Component\DependencyInjection\Compiler;
 
+use Symfony\Component\Config\Definition\ArrayNode;
 use Symfony\Component\Config\Definition\BaseNode;
+use Symfony\Component\Config\Definition\ConfigurationInterface;
+use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Exception\ExceptionInterface;
+use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Exception\ParameterNotFoundException;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
@@ -20,6 +25,7 @@ use Symfony\Component\DependencyInjection\Extension\ConfigurationExtensionInterf
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
+use Symfony\Component\DependencyInjection\Loader\UndefinedExtensionHandler;
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 
@@ -30,8 +36,24 @@ use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
  */
 class MergeExtensionConfigurationPass implements CompilerPassInterface
 {
+    private array $extensions = [];
+
+    /**
+     * @param string[] $extensions Extension aliases to implicitly load when no configuration is explicitly provided
+     */
+    public function __construct(
+        array $extensions = [],
+    ) {
+        $this->extensions = $extensions;
+    }
+
     public function process(ContainerBuilder $container): void
     {
+        foreach ($this->extensions as $extension) {
+            if (!$container->getExtensionConfig($extension)) {
+                $container->loadFromExtension($extension, []);
+            }
+        }
         $parameters = $container->getParameterBag()->all();
         $definitions = $container->getDefinitions();
         $aliases = $container->getAliases();
@@ -43,6 +65,8 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
                 $extension->prepend($container);
             }
         }
+
+        $forwardingBags = $configAvailable ? $this->forwardExtensionAliases($container) : [];
 
         foreach ($container->getExtensions() as $name => $extension) {
             if (!$config = $container->getExtensionConfig($name)) {
@@ -56,6 +80,9 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
                 if ($configAvailable) {
                     BaseNode::setPlaceholderUniquePrefix($resolvingBag->getEnvPlaceholderUniquePrefix());
                 }
+            }
+            if (isset($forwardingBags[$name]) && $resolvingBag instanceof EnvPlaceholderParameterBag) {
+                $resolvingBag->mergeEnvPlaceholders($forwardingBags[$name]);
             }
 
             try {
@@ -78,6 +105,25 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
                     $tmpContainer->addExpressionLanguageProvider($provider);
                 }
 
+                $inlinedOptions = [];
+
+                if ($configAvailable) {
+                    BaseNode::setPlaceholderResolver(static function (mixed $value, string $path) use ($tmpContainer, &$inlinedOptions): mixed {
+                        try {
+                            $usedEnvs = [];
+                            $value = $tmpContainer->resolveStaticValue($value, $usedEnvs);
+
+                            foreach ($usedEnvs as $env) {
+                                $inlinedOptions[$env][$path] = $path;
+                            }
+
+                            return $value;
+                        } catch (ExceptionInterface $e) {
+                            throw new RuntimeException(\sprintf('The value of the configuration option "%s" must be known when the container is compiled: ', $path).$e->getMessage(), 0, $e);
+                        }
+                    });
+                }
+
                 $extension->load($config, $tmpContainer);
             } catch (\Exception $e) {
                 if ($resolvingBag instanceof MergeExtensionConfigurationParameterBag) {
@@ -85,6 +131,19 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
                 }
 
                 throw $e;
+            } finally {
+                if ($configAvailable) {
+                    BaseNode::setPlaceholderResolver(null);
+                }
+            }
+
+            foreach ($inlinedOptions as $env => $paths) {
+                foreach ($paths as $path) {
+                    $container->log($this, \sprintf('Inlined env var "%%env(%s)%%" into option "%s".', $env, $path));
+                }
+            }
+            foreach (array_diff($tmpContainer->getInlinedEnvVars(), array_keys($inlinedOptions)) as $env) {
+                $container->log($this, \sprintf('Inlined env var "%%env(%s)%%" while loading extension "%s".', $env, $name));
             }
 
             if ($resolvingBag instanceof MergeExtensionConfigurationParameterBag) {
@@ -96,8 +155,145 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
             $container->getParameterBag()->add($parameters);
         }
 
+        foreach ($container->getDefinitions() as $id => $definition) {
+            if (isset($aliases[$id]) || (isset($definitions[$id]) && $definitions[$id] !== $definition)) {
+                // count the env vars of extension definitions that user-defined services or aliases replace
+                try {
+                    $value = serialize($definition);
+                } catch (\Throwable) {
+                    $value = $definition;
+                }
+                $container->resolveEnvPlaceholders($value);
+            }
+        }
+
         $container->addDefinitions($definitions);
         $container->addAliases($aliases);
+    }
+
+    /**
+     * Moves the values of the nodes declared with NodeDefinition::aliasOf() to the configuration of the extension with that alias.
+     *
+     * @return array<string, EnvPlaceholderParameterBag> The bags that resolved the forwarded values, indexed by the alias of their extension
+     */
+    private function forwardExtensionAliases(ContainerBuilder $container): array
+    {
+        $forwardingBags = [];
+
+        foreach ($container->getExtensions() as $name => $extension) {
+            if (!$configs = $container->getExtensionConfig($name)) {
+                continue;
+            }
+
+            if ($extension instanceof ConfigurationInterface) {
+                $configuration = $extension;
+            } elseif (!$extension instanceof ConfigurationExtensionInterface || null === $configuration = $extension->getConfiguration($configs, $container)) {
+                continue;
+            }
+
+            $tree = $configuration->getConfigTreeBuilder()->buildTree();
+
+            if (!$tree instanceof ArrayNode) {
+                continue;
+            }
+
+            $aliases = [];
+            foreach ($tree->getChildren() as $key => $child) {
+                if ($child instanceof BaseNode && null !== $child->getAttribute('alias_of')) {
+                    $aliases[$key] = $child;
+                }
+            }
+
+            if (!$aliases) {
+                continue;
+            }
+
+            $forwarded = $disabled = [];
+            foreach ($configs as $i => $config) {
+                if (!\is_array($config)) {
+                    continue;
+                }
+
+                foreach ($tree->getXmlRemappings() as [$singular, $plural]) {
+                    if (isset($aliases[$plural]) && isset($config[$singular])) {
+                        $config[$plural] = Processor::normalizeConfig($config, $singular, $plural);
+                        unset($config[$singular]);
+                    }
+                }
+
+                foreach ($aliases as $key => $node) {
+                    $configKey = $key;
+
+                    if (!\array_key_exists($key, $config)) {
+                        // ArrayNode::preNormalize() turns hyphenated keys into their underscored form
+                        if (!str_contains($key, '_') || !\array_key_exists($configKey = str_replace('_', '-', $key), $config)) {
+                            continue;
+                        }
+                    }
+
+                    $alias = $node->getAttribute('alias_of');
+
+                    if (!$container->hasExtension($alias)) {
+                        $disabled[$key] = false === ($node->normalize($container->getParameterBag()->resolveValue($config[$configKey]))['enabled'] ?? null);
+                        unset($config[$configKey]);
+
+                        continue;
+                    }
+
+                    if ($node->isDeprecated()) {
+                        $deprecation = $node->getDeprecation($key, $node->getPath());
+                        trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
+                    }
+
+                    $alias = $container->getExtension($alias)->getAlias();
+                    $resolvingBag = $container->getParameterBag();
+                    if ($resolvingBag instanceof EnvPlaceholderParameterBag) {
+                        // the env vars of the value are tracked by the aliased extension, which ignores the ones of overridden values
+                        $resolvingBag = $forwardingBags[$alias] ??= new MergeExtensionConfigurationParameterBag($resolvingBag);
+                    }
+
+                    try {
+                        // the value is merged into another extension's configuration, which is resolved
+                        // before that extension is loaded, so resolve it before normalizing it here
+                        $value = $resolvingBag->resolveValue($config[$configKey]);
+                    } catch (ParameterNotFoundException $e) {
+                        $e->setSourceExtensionName($name);
+
+                        throw $e;
+                    }
+
+                    $value = $node->normalize($value) ?? [];
+
+                    if (!\is_array($value)) {
+                        throw new InvalidArgumentException(\sprintf('The "%s.%s" configuration must be an array or null, "%s" given.', $name, $key, get_debug_type($value)));
+                    }
+
+                    $forwarded[] = [$i, $alias, $value];
+                    unset($config[$configKey]);
+                }
+
+                $configs[$i] = $config;
+            }
+
+            // as when the configs are merged, the last value of a section decides whether it is enabled
+            foreach ($disabled as $key => $isDisabled) {
+                if (!$isDisabled) {
+                    throw UndefinedExtensionHandler::createUndefinedAliasException($name, $key, $aliases[$key]->getAttribute('alias_of'), $container);
+                }
+            }
+
+            if ($configs === $container->getExtensionConfig($name)) {
+                continue;
+            }
+
+            $container->setExtensionConfig($name, $configs);
+
+            foreach ($forwarded as [$i, $alias, $value]) {
+                $container->forwardExtensionConfig($name, $i, $alias, $value);
+            }
+        }
+
+        return $forwardingBags;
     }
 }
 
@@ -116,22 +312,25 @@ class MergeExtensionConfigurationParameterBag extends EnvPlaceholderParameterBag
 
     public function freezeAfterProcessing(Extension $extension, ContainerBuilder $container): void
     {
-        if (!$config = $extension->getProcessedConfigs()) {
+        if ($config = $extension->getProcessedConfigs()) {
+            $this->processedEnvPlaceholders = [];
+            $candidatePlaceholders = parent::getEnvPlaceholders() + parent::getUnusedEnvPlaceholders();
+        } else {
             // Extension::processConfiguration() wasn't called, we cannot know how configs were merged
-            return;
+            $this->processedEnvPlaceholders = parent::getEnvPlaceholders();
+            $candidatePlaceholders = array_diff_key(parent::getUnusedEnvPlaceholders(), $this->processedEnvPlaceholders);
         }
-        $this->processedEnvPlaceholders = [];
 
         // serialize config and container to catch env vars nested in object graphs
         $config = serialize($config).serialize($container->getDefinitions()).serialize($container->getAliases()).serialize($container->getParameterBag()->all());
 
-        if (false === stripos($config, 'env_')) {
+        if (!$candidatePlaceholders || false === stripos($config, 'env_')) {
             return;
         }
 
         preg_match_all('/env_[a-f0-9]{16}_\w+_[a-f0-9]{32}/Ui', $config, $matches);
         $usedPlaceholders = array_flip($matches[0]);
-        foreach (parent::getEnvPlaceholders() as $env => $placeholders) {
+        foreach ($candidatePlaceholders as $env => $placeholders) {
             foreach ($placeholders as $placeholder) {
                 if (isset($usedPlaceholders[$placeholder])) {
                     $this->processedEnvPlaceholders[$env] = $placeholders;
@@ -181,6 +380,14 @@ class MergeExtensionConfigurationContainerBuilder extends ContainerBuilder
     public function compile(bool $resolveEnvPlaceholders = false): void
     {
         throw new LogicException(\sprintf('Cannot compile the container in extension "%s".', $this->extensionClass));
+    }
+
+    /**
+     * Resolves the env vars referenced by $value, ignoring the restriction that applies to extensions.
+     */
+    public function resolveStaticValue(mixed $value, ?array &$usedEnvs = null): mixed
+    {
+        return parent::resolveEnvPlaceholders($value, true, $usedEnvs);
     }
 
     public function resolveEnvPlaceholders(mixed $value, string|bool|null $format = null, ?array &$usedEnvs = null): mixed

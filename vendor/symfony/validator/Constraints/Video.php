@@ -11,11 +11,6 @@
 
 namespace Symfony\Component\Validator\Constraints;
 
-use Symfony\Component\Process\ExecutableFinder;
-use Symfony\Component\Process\Process;
-use Symfony\Component\Validator\Attribute\HasNamedArguments;
-use Symfony\Component\Validator\Exception\LogicException;
-
 /**
  * @author Kev <https://github.com/symfonyaml>
  * @author Nicolas Grekas <p@tchwork.com>
@@ -39,16 +34,17 @@ class Video extends File
     public const MULTIPLE_VIDEO_STREAMS_ERROR = '2d1b2b2e-3f37-4fdd-9a2a-8b6b77b2a6a3';
     public const UNSUPPORTED_VIDEO_CODEC_ERROR = 'a9f2f6f7-2b5a-4f3c-b746-d3e2e9d1b2a1';
     public const UNSUPPORTED_VIDEO_CONTAINER_ERROR = 'b7c9d2a4-5e1f-4aa0-8f9d-1c3e2b4a6d7e';
-
-    // Include the mapping from the base class
+    public const THUMBNAIL_NOT_ALLOWED_ERROR = 'b51c7662-cb8d-41b4-9abe-7f907911ab00';
 
     protected const ERROR_NAMES = [
+        // Include the mapping from the base class
         self::NOT_FOUND_ERROR => 'NOT_FOUND_ERROR',
         self::NOT_READABLE_ERROR => 'NOT_READABLE_ERROR',
         self::EMPTY_ERROR => 'EMPTY_ERROR',
         self::TOO_LARGE_ERROR => 'TOO_LARGE_ERROR',
         self::INVALID_MIME_TYPE_ERROR => 'INVALID_MIME_TYPE_ERROR',
         self::FILENAME_TOO_LONG => 'FILENAME_TOO_LONG',
+        // Mapping for Video validation errors
         self::SIZE_NOT_DETECTED_ERROR => 'SIZE_NOT_DETECTED_ERROR',
         self::TOO_WIDE_ERROR => 'TOO_WIDE_ERROR',
         self::TOO_NARROW_ERROR => 'TOO_NARROW_ERROR',
@@ -65,6 +61,7 @@ class Video extends File
         self::MULTIPLE_VIDEO_STREAMS_ERROR => 'MULTIPLE_VIDEO_STREAMS_ERROR',
         self::UNSUPPORTED_VIDEO_CODEC_ERROR => 'UNSUPPORTED_VIDEO_CODEC_ERROR',
         self::UNSUPPORTED_VIDEO_CONTAINER_ERROR => 'UNSUPPORTED_VIDEO_CONTAINER_ERROR',
+        self::THUMBNAIL_NOT_ALLOWED_ERROR => 'THUMBNAIL_NOT_ALLOWED_ERROR',
     ];
 
     public array|string $mimeTypes = 'video/*';
@@ -100,6 +97,7 @@ class Video extends File
     public string $multipleVideoStreamsMessage = 'The video contains multiple streams. Only one stream is allowed.';
     public string $unsupportedCodecMessage = 'Unsupported video codec "{{ codec }}".';
     public string $unsupportedContainerMessage = 'Unsupported video container "{{ container }}".';
+    public string $thumbnailNotAllowedMessage = 'The video stream is a thumbnail, not a video.';
 
     /**
      * @param positive-int|string|null $maxSize                     The max size of the underlying file
@@ -131,7 +129,6 @@ class Video extends File
      *
      * @see https://www.iana.org/assignments/media-types/media-types.xhtml Existing media types
      */
-    #[HasNamedArguments]
     public function __construct(
         int|string|null $maxSize = null,
         ?bool $binaryFormat = null,
@@ -182,17 +179,13 @@ class Video extends File
         ?string $unsupportedContainerMessage = null,
         ?array $groups = null,
         mixed $payload = null,
+        array|string|null $extensions = null,
+        ?string $extensionsMessage = null,
+        ?string $filenameCharset = null,
+        ?string $filenameCountUnit = null,
+        ?string $filenameCharsetMessage = null,
+        ?string $thumbnailNotAllowedMessage = null,
     ) {
-        static $hasFfprobe;
-        if (!$hasFfprobe) {
-            if (!class_exists(Process::class)) {
-                throw new LogicException('The Process component is required to use the Video constraint. Try running "composer require symfony/process".');
-            }
-            if (!$hasFfprobe ??= (new ExecutableFinder())->find('ffprobe')) {
-                throw new LogicException('The ffprobe binary is required to use the Video constraint.');
-            }
-        }
-
         parent::__construct(
             null,
             $maxSize,
@@ -214,7 +207,12 @@ class Video extends File
             $uploadExtensionErrorMessage,
             $uploadErrorMessage,
             $groups,
-            $payload
+            $payload,
+            $extensions,
+            $extensionsMessage,
+            $filenameCharset,
+            $filenameCountUnit,
+            $filenameCharsetMessage,
         );
 
         $this->minWidth = $minWidth ?? $this->minWidth;
@@ -246,6 +244,7 @@ class Video extends File
         $this->multipleVideoStreamsMessage = $multipleVideoStreamsMessage ?? $this->multipleVideoStreamsMessage;
         $this->unsupportedCodecMessage = $unsupportedCodecMessage ?? $this->unsupportedCodecMessage;
         $this->unsupportedContainerMessage = $unsupportedContainerMessage ?? $this->unsupportedContainerMessage;
+        $this->thumbnailNotAllowedMessage = $thumbnailNotAllowedMessage ?? $this->thumbnailNotAllowedMessage;
 
         if (!\in_array('video/*', (array) $this->mimeTypes, true) && null === $mimeTypesMessage) {
             $this->mimeTypesMessage = 'The mime type of the file is invalid ({{ type }}). Allowed mime types are {{ types }}.';

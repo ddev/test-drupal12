@@ -1,7 +1,6 @@
-/* eslint-disable import/no-extraneous-dependencies */
 /* cspell:ignore drupalmediametadatarepository */
 
-import { Plugin } from 'ckeditor5/src/core';
+import { Plugin } from 'ckeditor5';
 
 /**
  * @module drupalMedia/drupalmediametadatarepository

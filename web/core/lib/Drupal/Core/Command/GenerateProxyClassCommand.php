@@ -17,28 +17,21 @@ use Symfony\Component\Console\Output\OutputInterface;
 class GenerateProxyClassCommand extends Command {
 
   /**
-   * The proxy builder.
-   *
-   * @var \Drupal\Component\ProxyBuilder\ProxyBuilder
-   */
-  protected $proxyBuilder;
-
-  /**
    * Constructs a new GenerateProxyClassCommand instance.
    *
-   * @param \Drupal\Component\ProxyBuilder\ProxyBuilder $proxy_builder
+   * @param \Drupal\Component\ProxyBuilder\ProxyBuilder $proxyBuilder
    *   The proxy builder.
    */
-  public function __construct(ProxyBuilder $proxy_builder) {
+  public function __construct(
+    protected ProxyBuilder $proxyBuilder,
+  ) {
     parent::__construct();
-
-    $this->proxyBuilder = $proxy_builder;
   }
 
   /**
    * {@inheritdoc}
    */
-  protected function configure() {
+  protected function configure(): void {
     $this->setName('generate-proxy-class')
       ->setDefinition([
         new InputArgument('class_name', InputArgument::REQUIRED, 'The class to be proxied'),

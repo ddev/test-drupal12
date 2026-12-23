@@ -8,6 +8,7 @@ use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Block\BlockBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
+use Drupal\views\ContextualLinksHelper;
 use Drupal\views\ViewExecutableFactory;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -40,29 +41,19 @@ abstract class ViewsBlockBase extends BlockBase implements ContainerFactoryPlugi
   protected $displaySet;
 
   /**
-   * The current user.
-   *
-   * @var \Drupal\Core\Session\AccountInterface
+   * The Views contextual links service.
    */
-  protected $user;
+  protected ContextualLinksHelper $contextualLinks;
 
-  /**
-   * Constructs a \Drupal\views\Plugin\Block\ViewsBlockBase object.
-   *
-   * @param array $configuration
-   *   A configuration array containing information about the plugin instance.
-   * @param string $plugin_id
-   *   The plugin ID for the plugin instance.
-   * @param mixed $plugin_definition
-   *   The plugin implementation definition.
-   * @param \Drupal\views\ViewExecutableFactory $executable_factory
-   *   The view executable factory.
-   * @param \Drupal\Core\Entity\EntityStorageInterface $storage
-   *   The views storage.
-   * @param \Drupal\Core\Session\AccountInterface $user
-   *   The current user.
-   */
-  public function __construct(array $configuration, $plugin_id, $plugin_definition, ViewExecutableFactory $executable_factory, EntityStorageInterface $storage, AccountInterface $user) {
+  public function __construct(
+    array $configuration,
+    $plugin_id,
+    $plugin_definition,
+    ViewExecutableFactory $executable_factory,
+    EntityStorageInterface $storage,
+    protected AccountInterface $user,
+    ?ContextualLinksHelper $contextual_links = NULL,
+  ) {
     $this->pluginId = $plugin_id;
     $delta = $this->getDerivativeId();
     [$name, $this->displayID] = explode('-', $delta, 2);
@@ -70,7 +61,11 @@ abstract class ViewsBlockBase extends BlockBase implements ContainerFactoryPlugi
     $view = $storage->load($name);
     $this->view = $executable_factory->get($view);
     $this->displaySet = $this->view->setDisplay($this->displayID);
-    $this->user = $user;
+    if (!$contextual_links) {
+      @trigger_error('Calling ' . __METHOD__ . '() without the $contextual_links argument is deprecated in drupal:11.4.0 and will be required in drupal:13.0.0. See https://www.drupal.org/node/3382344', E_USER_DEPRECATED);
+      $contextual_links = \Drupal::service(ContextualLinksHelper::class);
+    }
+    $this->contextualLinks = $contextual_links;
 
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -83,7 +78,8 @@ abstract class ViewsBlockBase extends BlockBase implements ContainerFactoryPlugi
       $configuration, $plugin_id, $plugin_definition,
       $container->get('views.executable'),
       $container->get('entity_type.manager')->getStorage('view'),
-      $container->get('current_user')
+      $container->get('current_user'),
+      $container->get(ContextualLinksHelper::class)
     );
   }
 
@@ -242,12 +238,12 @@ abstract class ViewsBlockBase extends BlockBase implements ContainerFactoryPlugi
         $output = ['#markup' => $output];
       }
 
-      // views_add_contextual_links() needs the following information in
-      // order to be attached to the view.
+      // \Drupal\views\ContextualLinksHelper::addLinks() needs the following
+      // information to be attached to the view.
       $output['#view_id'] = $this->view->storage->id();
       $output['#view_display_show_admin_links'] = $this->view->getShowAdminLinks();
       $output['#view_display_plugin_id'] = $this->view->display_handler->getPluginId();
-      views_add_contextual_links($output, $block_type, $this->displayID);
+      $this->contextualLinks->addLinks($output, $block_type, $this->displayID);
     }
   }
 

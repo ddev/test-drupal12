@@ -18,40 +18,20 @@ class ThemeHandler implements ThemeHandlerInterface {
   protected $list;
 
   /**
-   * The config factory to get the installed themes.
-   *
-   * @var \Drupal\Core\Config\ConfigFactoryInterface
-   */
-  protected $configFactory;
-
-  /**
-   * An extension discovery instance.
-   *
-   * @var \Drupal\Core\Extension\ThemeExtensionList
-   */
-  protected $themeList;
-
-  /**
-   * The app root.
-   *
-   * @var string
-   */
-  protected $root;
-
-  /**
    * Constructs a new ThemeHandler.
    *
    * @param string $root
    *   The app root.
-   * @param \Drupal\Core\Config\ConfigFactoryInterface $config_factory
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   The config factory to get the installed themes.
-   * @param \Drupal\Core\Extension\ThemeExtensionList $theme_list
+   * @param \Drupal\Core\Extension\ThemeExtensionList $themeList
    *   An extension discovery instance.
    */
-  public function __construct($root, ConfigFactoryInterface $config_factory, ThemeExtensionList $theme_list) {
-    $this->root = $root;
-    $this->configFactory = $config_factory;
-    $this->themeList = $theme_list;
+  public function __construct(
+    protected $root,
+    protected ConfigFactoryInterface $configFactory,
+    protected ThemeExtensionList $themeList,
+  ) {
   }
 
   /**
@@ -76,7 +56,7 @@ class ThemeHandler implements ThemeHandlerInterface {
           // file system any call to ::getTheme() will result in an exception
           // and an error being logged. Ignoring the problem here allows the
           // theme system to fix itself while updating.
-          if (isset($list[$theme])) {
+          if (isset($list[$theme]) && $list[$theme] instanceof Theme) {
             $this->addTheme($list[$theme]);
           }
         }
@@ -88,7 +68,7 @@ class ThemeHandler implements ThemeHandlerInterface {
   /**
    * {@inheritdoc}
    */
-  public function addTheme(Extension $theme) {
+  public function addTheme(Theme $theme) {
     if (!empty($theme->info['libraries'])) {
       foreach ($theme->info['libraries'] as $library => $name) {
         $theme->libraries[$library] = $name;
@@ -123,22 +103,6 @@ class ThemeHandler implements ThemeHandlerInterface {
   public function reset() {
     $this->themeList->reset();
     $this->list = NULL;
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public function rebuildThemeData() {
-    @trigger_error("\Drupal\Core\Extension\ThemeHandlerInterface::rebuildThemeData() is deprecated in drupal:10.3.0 and is removed from drupal:12.0.0. Use \Drupal::service('extension.list.theme')->reset()->getList() instead. See https://www.drupal.org/node/3413196", E_USER_DEPRECATED);
-    return $this->themeList->reset()->getList();
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public function getBaseThemes(array $themes, $theme) {
-    @trigger_error("\Drupal\Core\Extension\ThemeHandlerInterface::getBaseThemes() is deprecated in drupal:10.3.0 and is removed from drupal:12.0.0. There is no direct replacement. See https://www.drupal.org/node/3413187", E_USER_DEPRECATED);
-    return $this->themeList->getBaseThemes($themes, $theme);
   }
 
   /**

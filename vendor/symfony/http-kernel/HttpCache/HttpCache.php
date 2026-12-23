@@ -17,7 +17,9 @@
 
 namespace Symfony\Component\HttpKernel\HttpCache;
 
+use Symfony\Component\HttpFoundation\Exception\RequestExceptionInterface;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
+use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -36,6 +38,13 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
     private ?ResponseCacheStrategyInterface $surrogateCacheStrategy = null;
     private array $options = [];
     private array $traces = [];
+    private ?Request $forwardedRequest = null;
+    private ?Request $backendRequest = null;
+
+    /**
+     * @var array<string, int> The status code received from the backend, by trace key
+     */
+    private array $forwardedStatuses = [];
 
     /**
      * Constructor.
@@ -50,6 +59,11 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
      *                            requests (including ESI subrequests). (default: 'full' if in debug; 'none' otherwise)
      *
      *   * trace_header           Header name to use for traces. (default: X-Symfony-Cache)
+     *
+     *   * cache_status           Enables the RFC 9211 "Cache-Status" response header and names this cache in it,
+     *                            e.g. "Symfony" reports "Cache-Status: Symfony; hit; ttl=60". The member is
+     *                            appended to any "Cache-Status" header received from the backend.
+     *                            No header is added when null. (default: null)
      *
      *   * default_ttl            The number of seconds that a cache entry should be considered
      *                            fresh when no explicit freshness information is provided in
@@ -89,7 +103,12 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         array $options = [],
     ) {
         // needed in case there is a fatal error because the backend is too slow to respond
-        register_shutdown_function($this->store->cleanup(...));
+        $pid = getmypid();
+        register_shutdown_function(static function () use ($store, $pid) {
+            if ($pid === getmypid()) {
+                $store->cleanup();
+            }
+        });
 
         $this->options = array_merge([
             'debug' => false,
@@ -102,6 +121,7 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
             'stale_if_error' => 60,
             'trace_level' => 'none',
             'trace_header' => 'X-Symfony-Cache',
+            'cache_status' => null,
         ], $options);
 
         if (!isset($options['trace_level'])) {
@@ -186,6 +206,9 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         // FIXME: catch exceptions and implement a 500 error page here? -> in Varnish, there is a built-in error page mechanism
         if (HttpKernelInterface::MAIN_REQUEST === $type) {
             $this->traces = [];
+            $this->forwardedStatuses = [];
+            $this->forwardedRequest = null;
+            $this->backendRequest = null;
             // Keep a clone of the original request for surrogates so they can access it.
             // We must clone here to get a separate instance because the application will modify the request during
             // the application flow (we know it always does because we do ourselves by setting REMOTE_ADDR to 127.0.0.1
@@ -201,6 +224,9 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         if (!$request->isMethodSafe()) {
             $response = $this->invalidate($request, $catch);
         } elseif ($request->headers->has('expect') || !$request->isMethodCacheable()) {
+            $response = $this->pass($request, $catch);
+        } elseif ('QUERY' === $request->getMethod() && '' === $request->getContent() && ($request->request->count() || $request->files->count())) {
+            // PHP parsed the body, like a multipart/form-data one, and left no raw content to build the cache key from
             $response = $this->pass($request, $catch);
         } elseif ($this->options['allow_reload'] && $request->isNoCache()) {
             /*
@@ -219,10 +245,17 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
             } while (null === $response);
         }
 
+        if (HttpKernelInterface::MAIN_REQUEST === $type) {
+            // Expose the request actually handled by the backend (a sub-request on a cache miss)
+            // to kernel.terminate listeners, as would happen behind a real reverse proxy.
+            $this->backendRequest = $this->forwardedRequest ?? $request;
+        }
+
         $this->restoreResponseBody($request, $response);
 
         if (HttpKernelInterface::MAIN_REQUEST === $type) {
             $this->addTraces($response);
+            $this->addCacheStatus($request, $response);
         }
 
         if (null !== $this->surrogate) {
@@ -252,7 +285,7 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         }
 
         if ($this->getKernel() instanceof TerminableInterface) {
-            $this->getKernel()->terminate($request, $response);
+            $this->getKernel()->terminate($this->backendRequest ?? $request, $response);
         }
     }
 
@@ -286,10 +319,23 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
             try {
                 $this->store->invalidate($request);
 
+                $server = $request->server->all();
+
+                // Request::create() derives headers from $server, so headers set on the request must be copied there
+                foreach ($request->headers->all() as $key => $value) {
+                    $key = strtoupper(str_replace('-', '_', $key));
+
+                    if (\in_array($key, ['CONTENT_TYPE', 'CONTENT_LENGTH', 'CONTENT_MD5'], true)) {
+                        $server[$key] = implode(', ', $value);
+                    } else {
+                        $server['HTTP_'.$key] = implode(', ', $value);
+                    }
+                }
+
                 // As per the RFC, invalidate Location and Content-Location URLs if present
                 foreach (['Location', 'Content-Location'] as $header) {
                     if ($uri = $response->headers->get($header)) {
-                        $subRequest = Request::create($uri, 'get', [], [], [], $request->server->all());
+                        $subRequest = Request::create($uri, 'get', [], [], [], $server);
 
                         $this->store->invalidate($subRequest);
                     }
@@ -328,7 +374,9 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         } catch (\Exception $e) {
             $this->record($request, 'lookup-failed');
 
-            if ($this->options['debug']) {
+            // Request throws on an invalid host or conflicting forwarded headers only once,
+            // so passing the request on would hide the error from the application
+            if ($this->options['debug'] || $e instanceof RequestExceptionInterface) {
                 throw $e;
             }
 
@@ -344,7 +392,12 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         if (!$this->isFreshEnough($request, $entry)) {
             $this->record($request, 'stale');
 
-            return $this->validate($request, $entry, $catch);
+            try {
+                return $this->validate($request, $entry, $catch);
+            } finally {
+                // release the lock taken by isFreshEnough(), even when nothing was stored
+                $this->store->unlock($request);
+            }
         }
 
         if ($entry->headers->hasCacheControlDirective('no-cache')) {
@@ -375,30 +428,25 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
             $subRequest->setMethod('GET');
         }
 
+        // Send our cached validators only: a 304 for the ones of the client
+        // would not tell whether the cache entry is still valid
+        $subRequest->headers->remove('If-Modified-Since');
+        $subRequest->headers->remove('If-None-Match');
+
         // add our cached last-modified validator
         if ($entry->headers->has('Last-Modified')) {
             $subRequest->headers->set('If-Modified-Since', $entry->headers->get('Last-Modified'));
         }
 
-        // Add our cached etag validator to the environment.
-        // We keep the etags from the client to handle the case when the client
-        // has a different private valid entry which is not cached here.
-        $cachedEtags = $entry->getEtag() ? [$entry->getEtag()] : [];
-        $requestEtags = $request->getETags();
-        if ($etags = array_unique(array_merge($cachedEtags, $requestEtags))) {
-            $subRequest->headers->set('If-None-Match', implode(', ', $etags));
+        // add our cached etag validator
+        if ($entry->getEtag()) {
+            $subRequest->headers->set('If-None-Match', $entry->getEtag());
         }
 
         $response = $this->forward($subRequest, $catch, $entry);
 
         if (304 == $response->getStatusCode()) {
             $this->record($request, 'valid');
-
-            // return the response and not the cache entry if the response is valid but not cached
-            $etag = $response->getEtag();
-            if ($etag && \in_array($etag, $requestEtags, true) && !\in_array($etag, $cachedEtags, true)) {
-                return $response;
-            }
 
             $entry = clone $entry;
             $entry->headers->remove('Date');
@@ -464,6 +512,14 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
 
         // always a "master" request (as the real master request can be in cache)
         $response = SubRequestHandler::handle($this->kernel, $request, HttpKernelInterface::MAIN_REQUEST, $catch);
+        $this->forwardedRequest = $request;
+        $this->forwardedStatuses[$this->getTraceKey($request)] = $response->getStatusCode();
+
+        // These headers drive how the body is restored before sending the response.
+        // Only the store and the surrogate may set them, never the backend.
+        $response->headers->remove('X-Body-File');
+        $response->headers->remove('X-Body-Eval');
+        $response->headers->remove('X-Content-Digest');
 
         /*
          * Support stale-if-error given on Responses or as a config option.
@@ -510,14 +566,14 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
             Anyway, a client that received a message without a "Date" header MUST add it.
         */
         if (!$response->headers->has('Date')) {
-            $response->setDate(\DateTimeImmutable::createFromFormat('U', time()));
+            $response->setDate(\DateTimeImmutable::createFromTimestamp(time()));
         }
 
         $this->processResponseBody($request, $response);
 
         if ($this->isPrivateRequest($request) && !$response->headers->hasCacheControlDirective('public')) {
             $response->setPrivate();
-        } elseif ($this->options['default_ttl'] > 0 && null === $response->getTtl() && !$response->headers->getCacheControlDirective('must-revalidate')) {
+        } elseif ($this->options['default_ttl'] > 0 && null === $response->getTtl() && !$response->headers->getCacheControlDirective('must-revalidate') && !$this->isExplicitlyPrivate($response)) {
             $response->setTtl($this->options['default_ttl']);
         }
 
@@ -569,12 +625,19 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         // wait for the lock to be released
         if ($this->waitForLock($request)) {
             throw new CacheWasLockedException(); // unwind back to handle(), try again
-        } else {
-            // backend is slow as hell, send a 503 response (to avoid the dog pile effect)
-            $entry->setStatusCode(503);
-            $entry->setContent('503 Service Unavailable');
-            $entry->headers->set('Retry-After', 10);
         }
+
+        // a no-cache entry must be validated anyway, call the backend
+        if ($entry->headers->hasCacheControlDirective('no-cache')) {
+            return false;
+        }
+
+        // backend is slow as hell, send a 503 response (to avoid the dog pile effect)
+        $entry->setStatusCode(503);
+        if (!$entry->headers->has('X-Body-File') && !$entry->headers->has('X-Body-Eval')) {
+            $entry->setContent('503 Service Unavailable');
+        }
+        $entry->headers->set('Retry-After', 10);
 
         return true;
     }
@@ -598,9 +661,13 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
             }
 
             $this->store->write($request, $response);
-            $this->record($request, 'store');
 
-            $response->headers->set('Age', $response->getAge());
+            // A response that cannot provide its content, like StreamedResponse, is stored only if the store gave it a content digest
+            if (false !== $response->getContent() || $response->headers->has('X-Content-Digest')) {
+                $this->record($request, 'store');
+
+                $response->headers->set('Age', $response->getAge());
+            }
         } catch (\Exception $e) {
             $this->record($request, 'store-failed');
 
@@ -625,20 +692,27 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         if ($response->headers->has('X-Body-Eval')) {
             \assert(self::BODY_EVAL_BOUNDARY_LENGTH === 24);
 
+            $level = ob_get_level();
             ob_start();
 
-            $content = $response->getContent();
-            $boundary = substr($content, 0, 24);
-            $j = strpos($content, $boundary, 24);
-            echo substr($content, 24, $j - 24);
-            $i = $j + 24;
-
-            while (false !== $j = strpos($content, $boundary, $i)) {
-                [$uri, $alt, $ignoreErrors, $part] = explode("\n", substr($content, $i, $j - $i), 4);
+            try {
+                $content = $response->getContent();
+                $boundary = substr($content, 0, 24);
+                $j = strpos($content, $boundary, 24);
+                echo substr($content, 24, $j - 24);
                 $i = $j + 24;
 
-                echo $this->surrogate->handle($this, $uri, $alt, $ignoreErrors);
-                echo $part;
+                while (false !== $j = strpos($content, $boundary, $i)) {
+                    [$uri, $alt, $ignoreErrors, $part] = explode("\n", substr($content, $i, $j - $i), 4);
+                    $i = $j + 24;
+
+                    echo $this->surrogate->handle($this, $uri, $alt, $ignoreErrors);
+                    echo $part;
+                }
+            } catch (\Throwable $e) {
+                Response::closeOutputBuffers($level, false);
+
+                throw $e;
             }
 
             $response->setContent(ob_get_clean());
@@ -676,7 +750,7 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
             $key = strtolower(str_replace('HTTP_', '', $key));
 
             if ('cookie' === $key) {
-                if (\count($request->cookies->all())) {
+                if ($request->cookies->all()) {
                     return true;
                 }
             } elseif ($request->headers->has($key)) {
@@ -685,6 +759,17 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         }
 
         return false;
+    }
+
+    /**
+     * Checks if the Response was marked as private, as opposed to the "private"
+     * directive that ResponseHeaderBag adds when no other directive says so.
+     */
+    private function isExplicitlyPrivate(Response $response): bool
+    {
+        return \Closure::bind(function (): bool {
+            return isset($this->cacheControl['private']);
+        }, $response->headers, HeaderBag::class)();
     }
 
     /**
@@ -718,6 +803,10 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
      */
     private function mayServeStaleWhileRevalidate(Response $entry): bool
     {
+        if ($entry->mustRevalidate()) {
+            return false;
+        }
+
         $timeout = $entry->headers->getCacheControlDirective('stale-while-revalidate');
         $timeout ??= $this->options['stale_while_revalidate'];
 
@@ -740,5 +829,70 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         }
 
         return $wait < 100;
+    }
+
+    /**
+     * Reports how the main request was handled in the RFC 9211 "Cache-Status" response header.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9211.html
+     */
+    private function addCacheStatus(Request $request, Response $response): void
+    {
+        if (null === $cache = $this->options['cache_status']) {
+            return;
+        }
+
+        $key = $this->getTraceKey($request);
+        $traces = $this->traces[$key] ?? [];
+        $has = static fn (string $event): bool => \in_array($event, $traces, true);
+
+        // the cache builds this response on its own when the backend stays locked, the RFC asks not to report those
+        if ($has('waiting') && 503 === $response->getStatusCode()) {
+            return;
+        }
+
+        if ($has('fresh') || $has('stale-while-revalidate')) {
+            $params = ['hit'];
+
+            if (null !== $maxAge = $response->getMaxAge()) {
+                $params[] = 'ttl='.($maxAge - $response->getAge());
+            }
+        } else {
+            if ($has('pass')) {
+                $params = [$request->isMethodCacheable() ? 'fwd=bypass' : 'fwd=method'];
+            } elseif ($has('reload')) {
+                $params = ['fwd=request'];
+            } elseif ($has('valid') || $has('invalid') || $has('stale-if-error')) {
+                $params = ['fwd=stale'];
+            } elseif ($has('miss')) {
+                $params = ['fwd=miss'];
+            } else {
+                return;
+            }
+
+            $forwardedKey = $key;
+
+            if ('HEAD' === $request->getMethod()) {
+                // fetch() and validate() send HEAD requests to the backend as GET
+                $forwardedRequest = clone $request;
+                $forwardedRequest->setMethod('GET');
+                $forwardedKey = $this->getTraceKey($forwardedRequest);
+            }
+
+            if (isset($this->forwardedStatuses[$forwardedKey]) && $this->forwardedStatuses[$forwardedKey] !== $response->getStatusCode()) {
+                $params[] = 'fwd-status='.$this->forwardedStatuses[$forwardedKey];
+            }
+
+            if ($has('store')) {
+                $params[] = 'stored';
+            }
+        }
+
+        if (!preg_match('{^[a-zA-Z*][-a-zA-Z0-9:/!#$%&\'*+.^_`|~]*+$}', $cache)) {
+            $cache = '"'.addcslashes($cache, '"\\').'"';
+        }
+
+        // the RFC asks each cache to append its own member, keeping the ones added closer to the origin
+        $response->headers->set('Cache-Status', $cache.'; '.implode('; ', $params), false);
     }
 }

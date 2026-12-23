@@ -13,6 +13,8 @@ use Drupal\Core\Render\BareHtmlPageRendererInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Site\Settings;
 use Drupal\Core\State\StateInterface;
+use Drupal\Core\Update\DatabaseUpdate;
+use Drupal\Core\Update\UpdateHookRegistry;
 use Drupal\Core\Update\UpdateRegistry;
 use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -25,27 +27,6 @@ use Symfony\Component\HttpFoundation\Response;
 class DbUpdateController extends ControllerBase {
 
   /**
-   * The keyvalue expirable factory.
-   *
-   * @var \Drupal\Core\KeyValueStore\KeyValueExpirableFactoryInterface
-   */
-  protected $keyValueExpirableFactory;
-
-  /**
-   * A cache backend interface.
-   *
-   * @var \Drupal\Core\Cache\CacheBackendInterface
-   */
-  protected $cache;
-
-  /**
-   * The state service.
-   *
-   * @var \Drupal\Core\State\StateInterface
-   */
-  protected $state;
-
-  /**
    * The module handler.
    *
    * @var \Drupal\Core\Extension\ModuleHandlerInterface
@@ -53,39 +34,11 @@ class DbUpdateController extends ControllerBase {
   protected $moduleHandler;
 
   /**
-   * The current user.
-   *
-   * @var \Drupal\Core\Session\AccountInterface
-   */
-  protected $account;
-
-  /**
-   * The bare HTML page renderer.
-   *
-   * @var \Drupal\Core\Render\BareHtmlPageRendererInterface
-   */
-  protected $bareHtmlPageRenderer;
-
-  /**
-   * The app root.
-   *
-   * @var string
-   */
-  protected $root;
-
-  /**
-   * The post update registry.
-   *
-   * @var \Drupal\Core\Update\UpdateRegistry
-   */
-  protected $postUpdateRegistry;
-
-  /**
    * Constructs a new UpdateController.
    *
    * @param string $root
    *   The app root.
-   * @param \Drupal\Core\KeyValueStore\KeyValueExpirableFactoryInterface $key_value_expirable_factory
+   * @param \Drupal\Core\KeyValueStore\KeyValueExpirableFactoryInterface $keyValueExpirableFactory
    *   The keyvalue expirable factory.
    * @param \Drupal\Core\Cache\CacheBackendInterface $cache
    *   A cache backend interface.
@@ -95,32 +48,41 @@ class DbUpdateController extends ControllerBase {
    *   The module handler.
    * @param \Drupal\Core\Session\AccountInterface $account
    *   The current user.
-   * @param \Drupal\Core\Render\BareHtmlPageRendererInterface $bare_html_page_renderer
+   * @param \Drupal\Core\Render\BareHtmlPageRendererInterface $bareHtmlPageRenderer
    *   The bare HTML page renderer.
-   * @param \Drupal\Core\Update\UpdateRegistry $post_update_registry
+   * @param \Drupal\Core\Update\UpdateRegistry $postUpdateRegistry
    *   The post update registry.
    * @param \Drupal\Core\Asset\AssetQueryStringInterface $assetQueryString
    *   The asset query string.
+   * @param \Drupal\Core\Update\DatabaseUpdate|null $databaseUpdate
+   *   The database update service.
+   * @param \Drupal\Core\Update\UpdateHookRegistry|null $updateHookRegistry
+   *   The update hook registry.
    */
   public function __construct(
-    $root,
-    KeyValueExpirableFactoryInterface $key_value_expirable_factory,
-    CacheBackendInterface $cache,
-    StateInterface $state,
+    protected $root,
+    protected KeyValueExpirableFactoryInterface $keyValueExpirableFactory,
+    protected CacheBackendInterface $cache,
+    protected StateInterface $state,
     ModuleHandlerInterface $module_handler,
-    AccountInterface $account,
-    BareHtmlPageRendererInterface $bare_html_page_renderer,
-    UpdateRegistry $post_update_registry,
+    protected AccountInterface $account,
+    protected BareHtmlPageRendererInterface $bareHtmlPageRenderer,
+    protected UpdateRegistry $postUpdateRegistry,
     protected AssetQueryStringInterface $assetQueryString,
+    protected ?DatabaseUpdate $databaseUpdate = NULL,
+    protected ?UpdateHookRegistry $updateHookRegistry = NULL,
   ) {
-    $this->root = $root;
-    $this->keyValueExpirableFactory = $key_value_expirable_factory;
-    $this->cache = $cache;
-    $this->state = $state;
     $this->moduleHandler = $module_handler;
-    $this->account = $account;
-    $this->bareHtmlPageRenderer = $bare_html_page_renderer;
-    $this->postUpdateRegistry = $post_update_registry;
+
+    if ($this->databaseUpdate === NULL) {
+      @trigger_error('Calling ' . __METHOD__ . ' without the $databaseUpdate argument is deprecated in drupal:11.5.0 and it will be required in drupal:13.0.0. See https://www.drupal.org/node/3013060', E_USER_DEPRECATED);
+      $this->databaseUpdate = \Drupal::service(DatabaseUpdate::class);
+    }
+
+    if ($this->updateHookRegistry === NULL) {
+      @trigger_error('Calling ' . __METHOD__ . ' without the $updateHookRegistry argument is deprecated in drupal:11.5.0 and it will be required in drupal:13.0.0. See https://www.drupal.org/node/3013060', E_USER_DEPRECATED);
+      $this->updateHookRegistry = \Drupal::service('update.update_hook_registry');
+    }
   }
 
   /**
@@ -136,7 +98,9 @@ class DbUpdateController extends ControllerBase {
       $container->get('current_user'),
       $container->get('bare_html_page_renderer'),
       $container->get('update.post_update_registry'),
-      $container->get('asset.query_string')
+      $container->get('asset.query_string'),
+      $container->get(DatabaseUpdate::class),
+      $container->get('update.update_hook_registry'),
     );
   }
 
@@ -166,7 +130,7 @@ class DbUpdateController extends ControllerBase {
     }
 
     $regions = [];
-    $requirements = update_check_requirements();
+    $requirements = $this->databaseUpdate->getRequirements();
     $severity = RequirementSeverity::maxSeverityFromRequirements($requirements);
     if ($severity === RequirementSeverity::Error || ($severity === RequirementSeverity::Warning && !$request->getSession()->has('update_ignore_warnings'))) {
       $regions['sidebar_first'] = $this->updateTasksList('requirements');
@@ -225,7 +189,7 @@ class DbUpdateController extends ControllerBase {
     $this->assetQueryString->reset();
     // Flush the cache of all data for the update status module.
     $this->keyValueExpirableFactory->get('update')->deleteAll();
-    $this->keyValueExpirableFactory->get('update_available_release')->deleteAll();
+    $this->keyValueExpirableFactory->get('update_available_releases')->deleteAll();
 
     $build['info_header'] = [
       '#markup' => '<p>' . $this->t('Use this utility to update your database whenever a module, theme, or the core software is updated.') . '</p><p>' . $this->t('For more detailed information, see the <a href="https://www.drupal.org/docs/updating-drupal">Updating Drupal guide</a>. If you are unsure what these terms mean you should probably contact your hosting provider.') . '</p>',
@@ -375,13 +339,13 @@ class DbUpdateController extends ControllerBase {
       if ($incompatible_count) {
         $build['start']['#title'] = $this->formatPlural(
           $count,
-          '1 pending update (@number_applied to be applied, @number_incompatible skipped)',
+          '@count pending update (@number_applied to be applied, @number_incompatible skipped)',
           '@count pending updates (@number_applied to be applied, @number_incompatible skipped)',
           ['@number_applied' => $count - $incompatible_count, '@number_incompatible' => $incompatible_count]
         );
       }
       else {
-        $build['start']['#title'] = $this->formatPlural($count, '1 pending update', '@count pending updates');
+        $build['start']['#title'] = $this->formatPlural($count, '@count pending update', '@count pending updates');
       }
       // @todo Simplify with https://www.drupal.org/node/2548095
       $base_url = str_replace('/update.php', '', $request->getBaseUrl());
@@ -633,10 +597,13 @@ class DbUpdateController extends ControllerBase {
         // correct place. (The updates are already sorted, so we can simply base
         // this on the first one we come across in the above foreach loop.)
         if (isset($start[$update['module']])) {
-          \Drupal::service('update.update_hook_registry')->setInstalledVersion($update['module'], $update['number'] - 1);
+          $this->updateHookRegistry->setInstalledVersion($update['module'], $update['number'] - 1);
           unset($start[$update['module']]);
         }
-        $batch_builder->addOperation('update_do_one', [$update['module'], $update['number'], $dependency_map[$function]]);
+        $batch_builder->addOperation(
+          DatabaseUpdate::class . ':doOne',
+          [$update['module'], $update['number'], $dependency_map[$function]],
+        );
       }
     }
 
@@ -668,7 +635,8 @@ class DbUpdateController extends ControllerBase {
    * @param bool $success
    *   Indicate that the batch API tasks were all completed successfully.
    * @param array $results
-   *   An array of all the results that were updated in update_do_one().
+   *   An array of all the results that were updated in
+   *   \Drupal\Core\Update\DatabaseUpdate::doOne().
    * @param array $operations
    *   A list of all the operations that had not been completed by the batch
    *   API.

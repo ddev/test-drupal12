@@ -14,10 +14,14 @@ namespace Symfony\Component\Console\Attribute;
 use Symfony\Component\Console\Attribute\Reflection\ReflectionMember;
 use Symfony\Component\Console\Exception\InvalidArgumentException;
 use Symfony\Component\Console\Exception\LogicException;
+use Symfony\Component\Console\Input\File\InputFile;
+use Symfony\Component\Console\Input\File\InputFileType;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Question\ConfirmationQuestion;
+use Symfony\Component\Console\Question\FileQuestion;
 use Symfony\Component\Console\Question\Question;
 use Symfony\Component\Console\Style\SymfonyStyle;
+use Symfony\Component\Validator\Constraint;
 
 #[\Attribute(\Attribute::TARGET_PARAMETER | \Attribute::TARGET_PROPERTY)]
 class Ask implements InteractiveAttributeInterface
@@ -47,6 +51,8 @@ class Ask implements InteractiveAttributeInterface
         ?callable $normalizer = null,
         ?callable $validator = null,
         public ?int $maxAttempts = null,
+        /** @var Constraint[] */
+        public array $constraints = [],
     ) {
         $this->normalizer = $normalizer ? $normalizer(...) : null;
         $this->validator = $validator ? $validator(...) : null;
@@ -69,6 +75,10 @@ class Ask implements InteractiveAttributeInterface
             throw new LogicException(\sprintf('The %s "$%s" of "%s" must have a named type. Untyped, Union or Intersection types are not supported for interactive questions.', $reflection->getMemberName(), $name, $reflection->getSourceName()));
         }
 
+        if ('array' === $type->getName() && null !== $self->default) {
+            throw new LogicException(\sprintf('The "%s::$default" value is not supported for the array "$%s" of "%s", because an empty answer ends the collection.', self::class, $name, $reflection->getSourceName()));
+        }
+
         $self->closure = function (SymfonyStyle $io, InputInterface $input) use ($self, $reflection, $name, $type) {
             if ($reflection->isProperty() && isset($this->{$reflection->getName()})) {
                 return;
@@ -78,7 +88,32 @@ class Ask implements InteractiveAttributeInterface
                 return;
             }
 
-            if ('bool' === $type->getName()) {
+            $typeName = $type->getName();
+            $collection = InputFileType::isInputFileCollection($reflection);
+
+            // A collection keeps prompting until an empty answer, so a single call returns every
+            // file dropped at once or stacked across answers.
+            if ($collection || InputFile::class === $typeName) {
+                $question = new FileQuestion($self->question, multiple: $collection);
+                $question->setValidator($self->validator);
+                $question->setMaxAttempts($self->maxAttempts);
+                $question->setConstraints($self->constraints);
+                $value = $io->askQuestion($question);
+
+                if (!$collection && null === $value && !$reflection->isNullable()) {
+                    return;
+                }
+
+                if ($reflection->isProperty()) {
+                    $this->{$reflection->getName()} = $value;
+                } else {
+                    $input->setArgument($name, $value);
+                }
+
+                return;
+            }
+
+            if ('bool' === $typeName) {
                 $self->default ??= false;
 
                 if (!\is_bool($self->default)) {
@@ -94,27 +129,51 @@ class Ask implements InteractiveAttributeInterface
             $question->setTrimmable($self->trimmable);
             $question->setTimeout($self->timeout);
 
-            if (!$self->validator && $reflection->isProperty() && 'array' !== $type->getName()) {
-                $self->validator = function (mixed $value) use ($reflection): mixed {
-                    return $this->{$reflection->getName()} = $value;
+            $validator = $self->validator;
+
+            if (!$validator && $reflection->isProperty() && 'array' !== $typeName) {
+                $validator = function (mixed $value) use ($reflection, $name, $typeName): mixed {
+                    if ('int' === $typeName && \is_string($value) && null === Argument::toInt($value)) {
+                        throw InvalidArgumentException::fromInvalidType($name, $value, 'int');
+                    }
+
+                    try {
+                        return $this->{$reflection->getName()} = $value;
+                    } catch (\TypeError $e) {
+                        throw match (true) {
+                            null === $value => new InvalidArgumentException(\sprintf('The "%s" argument requires a value.', $name)),
+                            \is_string($value) => InvalidArgumentException::fromInvalidType($name, $value, $typeName),
+                            default => $e,
+                        };
+                    }
                 };
             }
 
-            $question->setValidator($self->validator);
+            $question->setValidator($validator);
             $question->setMaxAttempts($self->maxAttempts);
+            $question->setConstraints($self->constraints);
 
             if ($self->normalizer) {
                 $question->setNormalizer($self->normalizer);
-            } elseif (is_subclass_of($type->getName(), \BackedEnum::class)) {
+            } elseif (is_subclass_of($typeName, \BackedEnum::class)) {
                 /** @var class-string<\BackedEnum> $backedType */
                 $backedType = $reflection->getType()->getName();
-                $question->setNormalizer(fn (string|int $value) => $backedType::tryFrom($value) ?? throw InvalidArgumentException::fromEnumValue($reflection->getName(), $value, array_column($backedType::cases(), 'value')));
+                $question->setNormalizer(static function (string|int|null $value) use ($backedType, $reflection): ?\BackedEnum {
+                    if (null === $value) {
+                        return null;
+                    }
+
+                    return Argument::resolveBackedEnum($backedType, $value) ?? throw InvalidArgumentException::fromEnumValue($reflection->getName(), $value, array_column($backedType::cases(), 'value'));
+                });
             }
 
-            if ('array' === $type->getName()) {
+            if ('array' === $typeName) {
                 $value = [];
-                while ($v = $io->askQuestion($question)) {
-                    if ("\x4" === $v || \PHP_EOL === $v || ($question->isTrimmable() && '' === $v = trim($v))) {
+                while (null !== $v = $io->askQuestion($question)) {
+                    if ($question->isTrimmable()) {
+                        $v = trim($v);
+                    }
+                    if ("\x4" === $v || \PHP_EOL === $v || '' === $v) {
                         break;
                     }
                     $value[] = $v;
@@ -128,7 +187,7 @@ class Ask implements InteractiveAttributeInterface
             }
 
             if ($reflection->isProperty()) {
-                $this->{$reflection->getName()} = $value;
+                $this->{$reflection->getName()} ??= $value;
             } else {
                 $input->setArgument($name, $value);
             }

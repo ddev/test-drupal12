@@ -16,36 +16,24 @@ use Drupal\Core\Theme\ThemeManagerInterface;
 class LibraryDiscoveryCollector extends CacheCollector implements LibraryDiscoveryInterface {
 
   /**
-   * The library discovery parser.
-   *
-   * @var \Drupal\Core\Asset\LibraryDiscoveryParser
-   */
-  protected $discoveryParser;
-
-  /**
-   * The theme manager.
-   *
-   * @var \Drupal\Core\Theme\ThemeManagerInterface
-   */
-  protected $themeManager;
-
-  /**
    * Constructs a CacheCollector object.
    *
    * @param \Drupal\Core\Cache\CacheBackendInterface $cache
    *   The cache backend.
    * @param \Drupal\Core\Lock\LockBackendInterface $lock
    *   The lock backend.
-   * @param \Drupal\Core\Asset\LibraryDiscoveryParser $discovery_parser
+   * @param \Drupal\Core\Asset\LibraryDiscoveryParser $discoveryParser
    *   The library discovery parser.
-   * @param \Drupal\Core\Theme\ThemeManagerInterface $theme_manager
+   * @param \Drupal\Core\Theme\ThemeManagerInterface $themeManager
    *   The theme manager.
    */
-  public function __construct(CacheBackendInterface $cache, LockBackendInterface $lock, LibraryDiscoveryParser $discovery_parser, ThemeManagerInterface $theme_manager) {
-    $this->themeManager = $theme_manager;
+  public function __construct(
+    CacheBackendInterface $cache,
+    LockBackendInterface $lock,
+    protected LibraryDiscoveryParser $discoveryParser,
+    protected ThemeManagerInterface $themeManager,
+  ) {
     parent::__construct(NULL, $cache, $lock, ['library_info']);
-
-    $this->discoveryParser = $discovery_parser;
   }
 
   /**
@@ -133,11 +121,12 @@ class LibraryDiscoveryCollector extends CacheCollector implements LibraryDiscove
    * @throws \Drupal\Core\Asset\Exception\InvalidLibrariesExtendSpecificationException
    */
   protected function applyLibrariesExtend($extension, $library_name, $library_definition) {
-    $libraries_extend = $this->themeManager->getActiveTheme()->getLibrariesExtend();
+    $active_theme = $this->themeManager->getActiveTheme();
+    $libraries_extend = $active_theme->getLibrariesExtend();
     if (!empty($libraries_extend["$extension/$library_name"])) {
       foreach ($libraries_extend["$extension/$library_name"] as $library_extend_name) {
         if (isset($library_definition['deprecated'])) {
-          $extend_message = sprintf('Theme "%s" is extending a deprecated library.', $extension);
+          $extend_message = sprintf('Theme "%s" is extending a deprecated library.', $active_theme->getName());
           $library_deprecation = str_replace('%library_id%', "$extension/$library_name", $library_definition['deprecated']);
           // phpcs:ignore Drupal.Semantics.FunctionTriggerError
           @trigger_error("$extend_message $library_deprecation", E_USER_DEPRECATED);
@@ -187,18 +176,6 @@ class LibraryDiscoveryCollector extends CacheCollector implements LibraryDiscove
   public function reset() {
     parent::reset();
     $this->cid = NULL;
-  }
-
-  /**
-   * Clears static and persistent cache.
-   *
-   * @deprecated in drupal:11.1.0 and is removed from drupal:12.0.0. Use
-   * LibraryDiscoveryCollector::clear() instead.
-   * @see https://www.drupal.org/node/3462970
-   */
-  public function clearCachedDefinitions() {
-    @trigger_error(__METHOD__ . 'is deprecated in drupal:11.0.0 and is removed from drupal:12.0.0. Use ::clear() instead. See https://www.drupal.org/node/3462970', E_USER_DEPRECATED);
-    $this->clear();
   }
 
 }

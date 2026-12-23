@@ -4,6 +4,7 @@ namespace Drupal\taxonomy\Form;
 
 use Drupal\Core\Entity\EntityConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Form\WorkspaceSafeFormInterface;
 use Drupal\taxonomy\TermStorageInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -12,23 +13,17 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  *
  * @internal
  */
-class VocabularyResetForm extends EntityConfirmFormBase {
-
-  /**
-   * The term storage.
-   *
-   * @var \Drupal\taxonomy\TermStorageInterface
-   */
-  protected $termStorage;
+class VocabularyResetForm extends EntityConfirmFormBase implements WorkspaceSafeFormInterface {
 
   /**
    * Constructs a new VocabularyResetForm object.
    *
-   * @param \Drupal\taxonomy\TermStorageInterface $term_storage
+   * @param \Drupal\taxonomy\TermStorageInterface $termStorage
    *   The term storage.
    */
-  public function __construct(TermStorageInterface $term_storage) {
-    $this->termStorage = $term_storage;
+  public function __construct(
+    protected TermStorageInterface $termStorage,
+  ) {
   }
 
   /**

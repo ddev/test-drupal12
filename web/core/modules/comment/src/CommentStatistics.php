@@ -21,13 +21,6 @@ class CommentStatistics implements CommentStatisticsInterface {
   use StringTranslationTrait;
 
   /**
-   * The current database connection.
-   *
-   * @var \Drupal\Core\Database\Connection
-   */
-  protected $database;
-
-  /**
    * The replica database connection.
    *
    * @var \Drupal\Core\Database\Connection
@@ -35,34 +28,13 @@ class CommentStatistics implements CommentStatisticsInterface {
   protected $databaseReplica;
 
   /**
-   * The current logged in user.
-   *
-   * @var \Drupal\Core\Session\AccountInterface
-   */
-  protected $currentUser;
-
-  /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * The state service.
-   *
-   * @var \Drupal\Core\State\StateInterface
-   */
-  protected $state;
-
-  /**
    * Constructs the CommentStatistics service.
    *
    * @param \Drupal\Core\Database\Connection $database
    *   The active database connection.
-   * @param \Drupal\Core\Session\AccountInterface $current_user
+   * @param \Drupal\Core\Session\AccountInterface $currentUser
    *   The current logged in user.
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
    * @param \Drupal\Core\State\StateInterface $state
    *   The state service.
@@ -72,18 +44,14 @@ class CommentStatistics implements CommentStatisticsInterface {
    *   (Optional) the replica database connection.
    */
   public function __construct(
-    Connection $database,
-    AccountInterface $current_user,
-    EntityTypeManagerInterface $entity_type_manager,
-    StateInterface $state,
+    protected Connection $database,
+    protected AccountInterface $currentUser,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected StateInterface $state,
     protected TimeInterface $time,
     ?Connection $database_replica = NULL,
   ) {
-    $this->database = $database;
-    $this->currentUser = $current_user;
-    $this->entityTypeManager = $entity_type_manager;
-    $this->state = $state;
-    $this->databaseReplica = $database_replica ?: $database;
+    $this->databaseReplica = $database_replica ?: $this->database;
   }
 
   /**
@@ -233,19 +201,18 @@ class CommentStatistics implements CommentStatisticsInterface {
         ->range(0, 1)
         ->execute()
         ->fetchObject();
-      // Use merge here because entity could be created before comment field.
-      $this->database->merge('comment_entity_statistics')
+      // Use upsert here because entity could be created before comment field.
+      $this->database->upsert('comment_entity_statistics')
+        ->key(['entity_id', 'entity_type', 'field_name'])
         ->fields([
+          'entity_id' => $comment->getCommentedEntityId(),
+          'entity_type' => $comment->getCommentedEntityTypeId(),
+          'field_name' => $comment->getFieldName(),
           'cid' => $last_reply->cid,
           'comment_count' => $count,
           'last_comment_timestamp' => $last_reply->changed,
           'last_comment_name' => $last_reply->uid ? '' : $last_reply->name,
           'last_comment_uid' => $last_reply->uid,
-        ])
-        ->keys([
-          'entity_id' => $comment->getCommentedEntityId(),
-          'entity_type' => $comment->getCommentedEntityTypeId(),
-          'field_name' => $comment->getFieldName(),
         ])
         ->execute();
     }

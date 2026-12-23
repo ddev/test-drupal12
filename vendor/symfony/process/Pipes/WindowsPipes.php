@@ -37,8 +37,9 @@ class WindowsPipes extends AbstractPipes
     public function __construct(
         mixed $input,
         private bool $haveReadSupport,
+        private bool $stdioInherited = false,
     ) {
-        if ($this->haveReadSupport) {
+        if ($this->haveReadSupport && !$this->stdioInherited) {
             // Fix for PHP bug #51800: reading from STDOUT pipe hangs forever on Windows if the output is too big.
             // Workaround for this problem is to use temporary files instead of pipes on Windows platform.
             //
@@ -49,7 +50,7 @@ class WindowsPipes extends AbstractPipes
             ];
             $tmpDir = sys_get_temp_dir();
             $lastError = 'unknown reason';
-            set_error_handler(function ($type, $msg) use (&$lastError) { $lastError = $msg; });
+            set_error_handler(static function ($type, $msg) use (&$lastError) { $lastError = $msg; });
             for ($i = 0;; ++$i) {
                 foreach ($pipes as $pipe => $name) {
                     $file = \sprintf('%s\\sf_proc_%02X.%s', $tmpDir, $i, $name);
@@ -104,6 +105,10 @@ class WindowsPipes extends AbstractPipes
 
     public function getDescriptors(): array
     {
+        if ($this->stdioInherited) {
+            return $this->getInheritedStdioDescriptors();
+        }
+
         if (!$this->haveReadSupport) {
             $nullstream = fopen('NUL', 'c');
 
@@ -138,7 +143,7 @@ class WindowsPipes extends AbstractPipes
         if ($blocking) {
             if ($w) {
                 @stream_select($r, $w, $e, 0, Process::TIMEOUT_PRECISION * 1E6);
-            } elseif ($this->fileHandles) {
+            } elseif ($this->fileHandles || $this->stdioInherited) {
                 usleep((int) (Process::TIMEOUT_PRECISION * 1E6));
             }
         }

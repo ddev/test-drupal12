@@ -52,6 +52,7 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
     private ?GroupSequence $groupSequence = null;
     private bool $groupSequenceProvider = false;
     private ?string $groupProvider = null;
+    private bool $cascadeCurrentGroup = false;
 
     /**
      * The strategy for cascading objects.
@@ -86,59 +87,20 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
 
     public function __serialize(): array
     {
-        if (self::class === (new \ReflectionMethod($this, '__sleep'))->class || self::class !== (new \ReflectionMethod($this, '__serialize'))->class) {
-            return array_filter([
-                'cascadingStrategy' => CascadingStrategy::NONE !== $this->cascadingStrategy ? $this->cascadingStrategy : null,
-                'traversalStrategy' => TraversalStrategy::IMPLICIT !== $this->traversalStrategy ? $this->traversalStrategy : null,
-            ] + parent::__serialize() + [
-                'getters' => $this->getters,
-                'groupSequence' => $this->groupSequence,
-                'groupSequenceProvider' => $this->groupSequenceProvider,
-                'groupProvider' => $this->groupProvider,
-                'members' => $this->members,
-                'name' => $this->name,
-                'properties' => $this->properties,
-                'defaultGroup' => $this->defaultGroup,
-            ]);
-        }
-
-        trigger_deprecation('symfony/validator', '7.4', 'Implementing "%s::__sleep()" is deprecated, use "__serialize()" instead.', get_debug_type($this));
-
-        $data = [];
-        foreach ($this->__sleep() as $key) {
-            try {
-                if (($r = new \ReflectionProperty($this, $key))->isInitialized($this)) {
-                    $data[$key] = $r->getValue($this);
-                }
-            } catch (\ReflectionException) {
-                $data[$key] = $this->$key;
-            }
-        }
-
-        return $data;
-    }
-
-    /**
-     * @deprecated since Symfony 7.4, will be removed in 8.0
-     */
-    public function __sleep(): array
-    {
-        trigger_deprecation('symfony/validator', '7.4', 'Calling "%s::__sleep()" is deprecated, use "__serialize()" instead.', get_debug_type($this));
-
-        return [
-            'constraints',
-            'constraintsByGroup',
-            'traversalStrategy',
-            'autoMappingStrategy',
-            'getters',
-            'groupSequence',
-            'groupSequenceProvider',
-            'groupProvider',
-            'members',
-            'name',
-            'properties',
-            'defaultGroup',
-        ];
+        return array_filter([
+            'cascadingStrategy' => CascadingStrategy::NONE !== $this->cascadingStrategy ? $this->cascadingStrategy : null,
+            'traversalStrategy' => TraversalStrategy::IMPLICIT !== $this->traversalStrategy ? $this->traversalStrategy : null,
+        ] + parent::__serialize() + [
+            'getters' => $this->getters,
+            'groupSequence' => $this->groupSequence,
+            'groupSequenceProvider' => $this->groupSequenceProvider,
+            'groupProvider' => $this->groupProvider,
+            'cascadeCurrentGroup' => $this->cascadeCurrentGroup,
+            'members' => $this->members,
+            'name' => $this->name,
+            'properties' => $this->properties,
+            'defaultGroup' => $this->defaultGroup,
+        ]);
     }
 
     public function getClassName(): string
@@ -192,6 +154,10 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
 
             foreach ($this->getReflectionClass()->getProperties() as $property) {
                 if (isset($constraint->exclude[$property->getName()])) {
+                    continue;
+                }
+
+                if ($property->isVirtual() && !$property->hasHook(\PropertyHookType::Get)) {
                     continue;
                 }
 
@@ -329,9 +295,14 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
      */
     public function mergeConstraints(self $source): void
     {
-        if ($source->isGroupSequenceProvider()) {
+        if (!$this->isGroupSequenceProvider() && $source->isGroupSequenceProvider()) {
             $this->setGroupProvider($source->getGroupProvider());
+            $this->setCascadeCurrentGroup($source->getCascadeCurrentGroup());
             $this->setGroupSequenceProvider(true);
+        }
+
+        if (TraversalStrategy::IMPLICIT === $this->traversalStrategy) {
+            $this->traversalStrategy = $source->getTraversalStrategy();
         }
 
         foreach ($source->getConstraints() as $constraint) {
@@ -359,6 +330,34 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
                 } else {
                     $this->addPropertyMetadata($member);
                 }
+            }
+        }
+    }
+
+    /**
+     * Drops the auto-mapping placeholders the loaders left untouched, and moves
+     * the remaining ones last, where merging the parent's metadata would have put them.
+     *
+     * @param array<string, array{PropertyMetadata, int}> $placeholders
+     *
+     * @internal
+     */
+    public function removeUnusedAutoMappingPlaceholders(array $placeholders): void
+    {
+        foreach ($placeholders as $property => [$placeholder, $strategy]) {
+            if (!$placeholder->getConstraints() && $strategy === $placeholder->getAutoMappingStrategy() && CascadingStrategy::NONE === $placeholder->getCascadingStrategy()) {
+                $this->members[$property] = array_values(array_filter($this->members[$property], static fn (MemberMetadata $member) => $member !== $placeholder));
+
+                if ($placeholder === ($this->properties[$property] ?? null)) {
+                    unset($this->properties[$property]);
+                }
+            }
+
+            $members = $this->members[$property];
+            unset($this->members[$property]);
+
+            if ($members) {
+                $this->members[$property] = $members;
             }
         }
     }
@@ -397,6 +396,17 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
             $groupSequence = new GroupSequence($groupSequence);
         }
 
+        // the ::class constant of the annotated class is an alias of its group name
+        $groups = $groupSequence->groups;
+        foreach ($groups as $i => $group) {
+            if (\is_string($group) && $this->name === ltrim($group, '\\')) {
+                $groups[$i] = $this->getDefaultGroup();
+            }
+        }
+        if ($groups !== $groupSequence->groups) {
+            $groupSequence = new GroupSequence($groups);
+        }
+
         if (\in_array(Constraint::DEFAULT_GROUP, $groupSequence->groups, true)) {
             throw new GroupDefinitionException(\sprintf('The group "%s" is not allowed in group sequences.', Constraint::DEFAULT_GROUP));
         }
@@ -412,7 +422,7 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
 
     public function hasGroupSequence(): bool
     {
-        return isset($this->groupSequence) && \count($this->groupSequence->groups) > 0;
+        return isset($this->groupSequence) && $this->groupSequence->groups;
     }
 
     public function getGroupSequence(): ?GroupSequence
@@ -459,6 +469,20 @@ class ClassMetadata extends GenericMetadata implements ClassMetadataInterface
     public function getGroupProvider(): ?string
     {
         return $this->groupProvider;
+    }
+
+    /**
+     * Sets whether the group being stepped through is cascaded to referenced objects,
+     * for a sequence returned by the group sequence provider as a plain array.
+     */
+    public function setCascadeCurrentGroup(bool $cascadeCurrentGroup): void
+    {
+        $this->cascadeCurrentGroup = $cascadeCurrentGroup;
+    }
+
+    public function getCascadeCurrentGroup(): bool
+    {
+        return $this->cascadeCurrentGroup;
     }
 
     public function getCascadingStrategy(): int

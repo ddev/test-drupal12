@@ -1,1 +1,8 @@
 /.ddev
+/.tarballs/db.sql
+/.tarballs/db.sql.tar.gz
+/.tarballs/files.tgz
+/.idea
+/.vscode
+.DS_Store
+/web/sites/default/files

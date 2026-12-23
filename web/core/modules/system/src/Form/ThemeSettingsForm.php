@@ -17,6 +17,7 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Theme\ThemeManagerInterface;
+use Drupal\file\Upload\ManagedFileElementHelper;
 
 // cspell:ignore apng
 
@@ -28,46 +29,11 @@ use Drupal\Core\Theme\ThemeManagerInterface;
 class ThemeSettingsForm extends ConfigFormBase {
 
   /**
-   * The module handler.
-   *
-   * @var \Drupal\Core\Extension\ModuleHandlerInterface
-   */
-  protected $moduleHandler;
-
-  /**
-   * The theme handler.
-   *
-   * @var \Drupal\Core\Extension\ThemeHandlerInterface
-   */
-  protected $themeHandler;
-
-  /**
-   * The MIME type guesser.
-   *
-   * @var \Symfony\Component\Mime\MimeTypeGuesserInterface
-   */
-  protected $mimeTypeGuesser;
-
-  /**
    * An array of configuration names that should be editable.
    *
    * @var array
    */
   protected $editableConfig = [];
-
-  /**
-   * The theme manager.
-   *
-   * @var \Drupal\Core\Theme\ThemeManagerInterface
-   */
-  protected $themeManager;
-
-  /**
-   * The file system.
-   *
-   * @var \Drupal\Core\File\FileSystemInterface
-   */
-  protected $fileSystem;
 
   /**
    * Constructs a ThemeSettingsForm object.
@@ -76,15 +42,15 @@ class ThemeSettingsForm extends ConfigFormBase {
    *   The factory for configuration objects.
    * @param \Drupal\Core\Config\TypedConfigManagerInterface $typedConfigManager
    *   The typed config manager.
-   * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler instance to use.
-   * @param \Drupal\Core\Extension\ThemeHandlerInterface $theme_handler
+   * @param \Drupal\Core\Extension\ThemeHandlerInterface $themeHandler
    *   The theme handler.
-   * @param \Symfony\Component\Mime\MimeTypeGuesserInterface $mime_type_guesser
+   * @param \Symfony\Component\Mime\MimeTypeGuesserInterface $mimeTypeGuesser
    *   The MIME type guesser instance to use.
-   * @param \Drupal\Core\Theme\ThemeManagerInterface $theme_manager
+   * @param \Drupal\Core\Theme\ThemeManagerInterface $themeManager
    *   The theme manager.
-   * @param \Drupal\Core\File\FileSystemInterface $file_system
+   * @param \Drupal\Core\File\FileSystemInterface $fileSystem
    *   The file system.
    * @param \Drupal\Core\Extension\ThemeSettingsProvider|null $themeSettingsProvider
    *   The theme settings helper service.
@@ -92,20 +58,14 @@ class ThemeSettingsForm extends ConfigFormBase {
   public function __construct(
     ConfigFactoryInterface $config_factory,
     TypedConfigManagerInterface $typedConfigManager,
-    ModuleHandlerInterface $module_handler,
-    ThemeHandlerInterface $theme_handler,
-    $mime_type_guesser,
-    ThemeManagerInterface $theme_manager,
-    FileSystemInterface $file_system,
+    protected ModuleHandlerInterface $moduleHandler,
+    protected ThemeHandlerInterface $themeHandler,
+    protected $mimeTypeGuesser,
+    protected ThemeManagerInterface $themeManager,
+    protected FileSystemInterface $fileSystem,
     protected ThemeSettingsProvider $themeSettingsProvider,
   ) {
     parent::__construct($config_factory, $typedConfigManager);
-
-    $this->moduleHandler = $module_handler;
-    $this->themeHandler = $theme_handler;
-    $this->mimeTypeGuesser = $mime_type_guesser;
-    $this->themeManager = $theme_manager;
-    $this->fileSystem = $file_system;
   }
 
   /**
@@ -192,7 +152,8 @@ class ThemeSettingsForm extends ConfigFormBase {
 
     // Some features are not always available.
     $disabled = [];
-    if (!user_picture_enabled()) {
+    $field_definitions = \Drupal::service('entity_field.manager')->getFieldDefinitions('user', 'user');
+    if (!isset($field_definitions['user_picture'])) {
       $disabled['toggle_node_user_picture'] = TRUE;
       $disabled['toggle_comment_user_picture'] = TRUE;
     }
@@ -348,19 +309,6 @@ class ThemeSettingsForm extends ConfigFormBase {
     }
 
     if ($theme) {
-      // Call engine-specific settings.
-      $function = $themes[$theme]->prefix . '_engine_settings';
-      if (function_exists($function)) {
-        @trigger_error('The theme-engine-specific settings function ' . $function . '() is deprecated in drupal:11.3.0 and is removed from drupal:12.0.0. Implement hook_form_system_theme_settings_alter() in a module instead. See https://www.drupal.org/node/3547356', E_USER_DEPRECATED);
-        $form['engine_specific'] = [
-          '#type' => 'details',
-          '#title' => $this->t('Theme-engine-specific settings'),
-          '#open' => TRUE,
-          '#description' => $this->t('These settings only exist for the themes based on the %engine theme engine.', ['%engine' => $themes[$theme]->prefix]),
-        ];
-        $function($form, $form_state);
-      }
-
       // Create a list which includes the current theme and all its base themes.
       if (isset($themes[$theme]->base_themes)) {
         $theme_keys = array_keys($themes[$theme]->base_themes);
@@ -430,7 +378,7 @@ class ThemeSettingsForm extends ConfigFormBase {
 
       // Check for a new uploaded logo.
       if (isset($form['logo'])) {
-        $file = _file_save_upload_from_form($form['logo']['settings']['logo_upload'], $form_state, 0);
+        $file = \Drupal::service(ManagedFileElementHelper::class)->saveFileUploads($form['logo']['settings']['logo_upload'], $form_state, 0);
         if ($file) {
           // Put the temporary file in form_values so we can save it on submit.
           $form_state->setValue('logo_upload', $file);
@@ -439,7 +387,7 @@ class ThemeSettingsForm extends ConfigFormBase {
 
       // Check for a new uploaded favicon.
       if (isset($form['favicon'])) {
-        $file = _file_save_upload_from_form($form['favicon']['settings']['favicon_upload'], $form_state, 0);
+        $file = \Drupal::service(ManagedFileElementHelper::class)->saveFileUploads($form['favicon']['settings']['favicon_upload'], $form_state, 0);
         if ($file) {
           // Put the temporary file in form_values so we can save it on submit.
           $form_state->setValue('favicon_upload', $file);

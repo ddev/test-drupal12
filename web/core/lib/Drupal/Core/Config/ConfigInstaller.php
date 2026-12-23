@@ -7,6 +7,7 @@ use Drupal\Component\Utility\NestedArray;
 use Drupal\Core\Config\Entity\ConfigDependencyManager;
 use Drupal\Core\Extension\ExtensionPathResolver;
 use Drupal\Core\Installer\InstallerKernel;
+use Drupal\Core\Recipe\RecipeRunner;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 /**
@@ -15,39 +16,11 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 class ConfigInstaller implements ConfigInstallerInterface {
 
   /**
-   * The configuration factory.
-   *
-   * @var \Drupal\Core\Config\ConfigFactoryInterface
-   */
-  protected $configFactory;
-
-  /**
    * The active configuration storages, keyed by collection.
    *
    * @var \Drupal\Core\Config\StorageInterface[]
    */
   protected $activeStorages;
-
-  /**
-   * The typed configuration manager.
-   *
-   * @var \Drupal\Core\Config\TypedConfigManagerInterface
-   */
-  protected $typedConfig;
-
-  /**
-   * The configuration manager.
-   *
-   * @var \Drupal\Core\Config\ConfigManagerInterface
-   */
-  protected $configManager;
-
-  /**
-   * The event dispatcher.
-   *
-   * @var \Symfony\Contracts\EventDispatcher\EventDispatcherInterface
-   */
-  protected $eventDispatcher;
 
   /**
    * The configuration storage that provides the default configuration.
@@ -64,45 +37,33 @@ class ConfigInstaller implements ConfigInstallerInterface {
   protected $isSyncing = FALSE;
 
   /**
-   * The name of the currently active installation profile.
-   *
-   * @var string|false|null
-   */
-  protected $installProfile;
-
-  /**
-   * The extension path resolver.
-   *
-   * @var \Drupal\Core\Extension\ExtensionPathResolver
-   */
-  protected $extensionPathResolver;
-
-  /**
    * Constructs the configuration installer.
    *
-   * @param \Drupal\Core\Config\ConfigFactoryInterface $config_factory
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   The configuration factory.
    * @param \Drupal\Core\Config\StorageInterface $active_storage
    *   The active configuration storage.
-   * @param \Drupal\Core\Config\TypedConfigManagerInterface $typed_config
+   * @param \Drupal\Core\Config\TypedConfigManagerInterface $typedConfig
    *   The typed configuration manager.
-   * @param \Drupal\Core\Config\ConfigManagerInterface $config_manager
+   * @param \Drupal\Core\Config\ConfigManagerInterface $configManager
    *   The configuration manager.
-   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $event_dispatcher
+   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $eventDispatcher
    *   The event dispatcher.
-   * @param string $install_profile
+   * @param string $installProfile
    *   The name of the currently active installation profile.
-   * @param \Drupal\Core\Extension\ExtensionPathResolver $extension_path_resolver
+   * @param \Drupal\Core\Extension\ExtensionPathResolver $extensionPathResolver
    *   The extension path resolver.
    */
-  public function __construct(ConfigFactoryInterface $config_factory, StorageInterface $active_storage, TypedConfigManagerInterface $typed_config, ConfigManagerInterface $config_manager, EventDispatcherInterface $event_dispatcher, $install_profile, ExtensionPathResolver $extension_path_resolver) {
-    $this->configFactory = $config_factory;
+  public function __construct(
+    protected ConfigFactoryInterface $configFactory,
+    StorageInterface $active_storage,
+    protected TypedConfigManagerInterface $typedConfig,
+    protected ConfigManagerInterface $configManager,
+    protected EventDispatcherInterface $eventDispatcher,
+    protected $installProfile,
+    protected ExtensionPathResolver $extensionPathResolver,
+  ) {
     $this->activeStorages[$active_storage->getCollectionName()] = $active_storage;
-    $this->typedConfig = $typed_config;
-    $this->configManager = $config_manager;
-    $this->eventDispatcher = $event_dispatcher;
-    $this->installProfile = $install_profile;
-    $this->extensionPathResolver = $extension_path_resolver;
   }
 
   /**
@@ -230,7 +191,7 @@ class ConfigInstaller implements ConfigInstallerInterface {
     }
     elseif (!empty($profile)) {
       // Creates a profile storage to search for overrides.
-      $profile_install_path = $this->extensionPathResolver->getPath('module', $profile) . '/' . InstallStorage::CONFIG_OPTIONAL_DIRECTORY;
+      $profile_install_path = $this->extensionPathResolver->getPath('profile', $profile) . '/' . InstallStorage::CONFIG_OPTIONAL_DIRECTORY;
       $profile_storage = new FileStorage($profile_install_path, StorageInterface::DEFAULT_COLLECTION);
     }
     else {
@@ -390,7 +351,7 @@ class ConfigInstaller implements ConfigInstallerInterface {
         // Add a hash to configuration created through the installer so it is
         // possible to know if the configuration was created by installing an
         // extension and to track which version of the default config was used.
-        if (!$this->isSyncing() && $collection == StorageInterface::DEFAULT_COLLECTION) {
+        if ((!$this->isSyncing() || RecipeRunner::isApplying()) && $collection == StorageInterface::DEFAULT_COLLECTION) {
           $config_to_create[$name] = [
             '_core' => [
               'default_config_hash' => Crypt::hashBase64(serialize($config_to_create[$name])),
@@ -426,14 +387,14 @@ class ConfigInstaller implements ConfigInstallerInterface {
           $entity = $entity_storage->createFromStorageRecord($new_config->get());
         }
         if ($entity->isInstallable()) {
-          $entity->trustData()->save();
+          $entity->save();
           if ($id !== $entity->id()) {
             throw new \LogicException(sprintf('The configuration name "%s" does not match the ID "%s"', $name, $entity->id()));
           }
         }
       }
       else {
-        $new_config->save(TRUE);
+        $new_config->save();
       }
     }
   }
@@ -556,8 +517,10 @@ class ConfigInstaller implements ConfigInstallerInterface {
     $names = (array) $name;
     $enabled_extensions = $this->getEnabledExtensions();
     $previous_config_names = [];
+    $autoloader_paths = [];
 
     foreach ($names as $name) {
+      $autoloader_paths[$name] = \Drupal::root() . '/' . $this->extensionPathResolver->getPath($type, $name);
       // Add the extension that will be enabled to the list of enabled
       // extensions.
       $enabled_extensions[] = $name;
@@ -571,6 +534,10 @@ class ConfigInstaller implements ConfigInstallerInterface {
 
       // Gets profile storages to search for overrides if necessary.
       $profile_storages = $this->getProfileStorages($name);
+
+      // Ensure enums and constants can be autoloaded from the module or its
+      // dependencies being installed.
+      $storage = new AutoloadingStorage($storage, $autoloader_paths);
 
       // Check the dependencies of configuration provided by the module.
       [
@@ -758,7 +725,7 @@ class ConfigInstaller implements ConfigInstallerInterface {
     $profile = $this->drupalGetProfile();
     $profile_storages = [];
     if ($profile && $profile != $installing_name) {
-      $profile_path = $this->extensionPathResolver->getPath('module', $profile);
+      $profile_path = $this->extensionPathResolver->getPath('profile', $profile);
       foreach ([InstallStorage::CONFIG_INSTALL_DIRECTORY, InstallStorage::CONFIG_OPTIONAL_DIRECTORY] as $directory) {
         if (is_dir($profile_path . '/' . $directory)) {
           $profile_storages[] = new FileStorage($profile_path . '/' . $directory, StorageInterface::DEFAULT_COLLECTION);

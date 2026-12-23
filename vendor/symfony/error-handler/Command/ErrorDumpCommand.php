@@ -13,6 +13,8 @@ namespace Symfony\Component\ErrorHandler\Command;
 
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Completion\CompletionInput;
+use Symfony\Component\Console\Completion\CompletionSuggestions;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -65,10 +67,17 @@ final class ErrorDumpCommand extends Command
         return Command::SUCCESS;
     }
 
+    public function complete(CompletionInput $input, CompletionSuggestions $suggestions): void
+    {
+        if ($input->mustSuggestArgumentValuesFor('path') && method_exists($suggestions, 'suggestDirectories')) {
+            $suggestions->suggestDirectories();
+        }
+    }
+
     private function dump(SymfonyStyle $io, string $path, array $statusCodes, bool $force = false): void
     {
         if (!$statusCodes) {
-            $statusCodes = array_filter(array_keys(Response::$statusTexts), fn ($statusCode) => $statusCode >= 400);
+            $statusCodes = array_filter(array_keys(Response::$statusTexts), static fn ($statusCode) => $statusCode >= 400);
         }
 
         if ($force || ($this->filesystem->exists($path) && $io->confirm(\sprintf('The "%s" directory already exists. Do you want to remove it before dumping the error pages?', $path), false))) {

@@ -6,8 +6,11 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Messenger\MessengerInterface;
+use Drupal\Core\Routing\Attribute\Route;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
 use Drupal\Core\TempStore\PrivateTempStoreFactory;
+use Drupal\user\AccountCancellation;
 use Drupal\user\UserStorageInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -16,14 +19,15 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  *
  * @internal
  */
+#[Route(
+  path: '/admin/people/cancel',
+  name: 'user.multiple_cancel_confirm',
+  title: new TranslatableMarkup('Cancel user'),
+  requirements: [
+    '_permission' => 'administer users',
+  ],
+)]
 class UserMultipleCancelConfirm extends ConfirmFormBase {
-
-  /**
-   * The temp store factory.
-   *
-   * @var \Drupal\Core\TempStore\PrivateTempStoreFactory
-   */
-  protected $tempStoreFactory;
 
   /**
    * The user storage.
@@ -32,27 +36,13 @@ class UserMultipleCancelConfirm extends ConfirmFormBase {
    */
   protected $userStorage;
 
-  /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * Constructs a new UserMultipleCancelConfirm.
-   *
-   * @param \Drupal\Core\TempStore\PrivateTempStoreFactory $temp_store_factory
-   *   The temp store factory.
-   * @param \Drupal\user\UserStorageInterface $user_storage
-   *   The user storage.
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
-   *   The entity type manager.
-   */
-  public function __construct(PrivateTempStoreFactory $temp_store_factory, UserStorageInterface $user_storage, EntityTypeManagerInterface $entity_type_manager) {
-    $this->tempStoreFactory = $temp_store_factory;
+  public function __construct(
+    protected PrivateTempStoreFactory $tempStoreFactory,
+    UserStorageInterface $user_storage,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected AccountCancellation $accountCancellation,
+  ) {
     $this->userStorage = $user_storage;
-    $this->entityTypeManager = $entity_type_manager;
   }
 
   /**
@@ -62,7 +52,8 @@ class UserMultipleCancelConfirm extends ConfirmFormBase {
     return new static(
       $container->get('tempstore.private'),
       $container->get('entity_type.manager')->getStorage('user'),
-      $container->get('entity_type.manager')
+      $container->get('entity_type.manager'),
+      $container->get(AccountCancellation::class),
     );
   }
 
@@ -159,7 +150,7 @@ class UserMultipleCancelConfirm extends ConfirmFormBase {
       '#access' => $selectCancel,
     ];
 
-    $form['user_cancel_method'] += user_cancel_methods();
+    $form['user_cancel_method'] += $this->accountCancellation->cancelMethods();
 
     if (!$selectCancel) {
       // Display an item to inform the user of the setting.
@@ -222,7 +213,7 @@ class UserMultipleCancelConfirm extends ConfirmFormBase {
           $admin_form->submitForm($admin_form_mock, $admin_form_state);
         }
         else {
-          user_cancel($form_state->getValues(), $uid, $form_state->getValue('user_cancel_method'));
+          $this->accountCancellation->cancel($form_state->getValues(), $uid, $form_state->getValue('user_cancel_method'));
         }
       }
     }

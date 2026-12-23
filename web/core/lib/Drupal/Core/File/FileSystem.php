@@ -4,7 +4,6 @@ namespace Drupal\Core\File;
 
 use Drupal\Component\FileSystem\FileSystem as FileSystemComponent;
 use Drupal\Component\Utility\Unicode;
-use Drupal\Core\DependencyInjection\DeprecatedServicePropertyTrait;
 use Drupal\Core\File\Exception\DirectoryNotReadyException;
 use Drupal\Core\File\Exception\FileException;
 use Drupal\Core\File\Exception\FileExistsException;
@@ -22,15 +21,6 @@ use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
  */
 class FileSystem implements FileSystemInterface {
 
-  use DeprecatedServicePropertyTrait;
-
-  /**
-   * {@inheritdoc}
-   */
-  protected array $deprecatedProperties = [
-    'logger' => 'logger.channel.file',
-  ];
-
   /**
    * Default mode for new directories. See self::chmod().
    */
@@ -42,30 +32,17 @@ class FileSystem implements FileSystemInterface {
   const CHMOD_FILE = 0664;
 
   /**
-   * The site settings.
-   *
-   * @var \Drupal\Core\Site\Settings
-   */
-  protected $settings;
-
-  /**
-   * The stream wrapper manager.
-   *
-   * @var \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface
-   */
-  protected $streamWrapperManager;
-
-  /**
    * Constructs a new FileSystem.
    *
-   * @param \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface $stream_wrapper_manager
+   * @param \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface $streamWrapperManager
    *   The stream wrapper manager.
    * @param \Drupal\Core\Site\Settings $settings
    *   The site settings.
    */
-  public function __construct(StreamWrapperManagerInterface $stream_wrapper_manager, Settings $settings) {
-    $this->streamWrapperManager = $stream_wrapper_manager;
-    $this->settings = $settings;
+  public function __construct(
+    protected StreamWrapperManagerInterface $streamWrapperManager,
+    protected Settings $settings,
+  ) {
   }
 
   /**
@@ -292,11 +269,7 @@ class FileSystem implements FileSystemInterface {
   /**
    * {@inheritdoc}
    */
-  public function copy($source, $destination, /* FileExists */$fileExists = FileExists::Rename) {
-    if (!$fileExists instanceof FileExists) {
-      // @phpstan-ignore staticMethod.deprecated
-      $fileExists = FileExists::fromLegacyInt($fileExists, __METHOD__);
-    }
+  public function copy($source, $destination, FileExists $fileExists = FileExists::Rename) {
     $this->prepareDestination($source, $destination, $fileExists);
 
     if (!@copy($source, $destination)) {
@@ -352,9 +325,16 @@ class FileSystem implements FileSystemInterface {
    * {@inheritdoc}
    */
   public function deleteRecursive($path, ?callable $callback = NULL) {
-    // Ensure paths are local paths when a recursive delete is started.
+    // Resolve stream wrapper URIs to local paths so that is_link() can
+    // detect symlinks and prevent traversal outside the target directory.
+    // Remote stream wrappers return FALSE from realpath(), in which case
+    // the original URI is kept since is_link() does not work with stream
+    // wrapper URIs.
     if ($this->streamWrapperManager->isValidUri($path)) {
-      $path = $this->realpath($path);
+      $realpath = $this->realpath($path);
+      if ($realpath !== FALSE) {
+        $path = $realpath;
+      }
     }
 
     if ($callback) {
@@ -386,11 +366,7 @@ class FileSystem implements FileSystemInterface {
   /**
    * {@inheritdoc}
    */
-  public function move($source, $destination, /* FileExists */$fileExists = FileExists::Rename) {
-    if (!$fileExists instanceof FileExists) {
-      // @phpstan-ignore staticMethod.deprecated
-      $fileExists = FileExists::fromLegacyInt($fileExists, __METHOD__);
-    }
+  public function move($source, $destination, FileExists $fileExists = FileExists::Rename) {
     $this->prepareDestination($source, $destination, $fileExists);
 
     // Ensure compatibility with Windows.
@@ -438,20 +414,13 @@ class FileSystem implements FileSystemInterface {
    *   A URI containing the destination that $source should be moved/copied to.
    *   The URI may be a bare filepath (without a scheme) and in that case the
    *   default scheme (file://) will be used.
-   * @param \Drupal\Core\File\FileExists|int $fileExists
+   * @param \Drupal\Core\File\FileExists $fileExists
    *   Replace behavior when the destination file already exists.
-   *
-   * @throws \TypeError
-   *   Thrown when the $fileExists parameter is not an enum or legacy int.
    *
    * @see \Drupal\Core\File\FileSystemInterface::copy()
    * @see \Drupal\Core\File\FileSystemInterface::move()
    */
-  protected function prepareDestination($source, &$destination, /* FileExists */$fileExists) {
-    if (!$fileExists instanceof FileExists) {
-      // @phpstan-ignore staticMethod.deprecated
-      $fileExists = FileExists::fromLegacyInt($fileExists, __METHOD__);
-    }
+  protected function prepareDestination($source, &$destination, FileExists $fileExists) {
     $original_source = $source;
 
     if (!file_exists($source)) {
@@ -477,9 +446,10 @@ class FileSystem implements FileSystemInterface {
     }
 
     // Determine whether we can perform this operation based on overwrite rules.
+    $original_destination = $destination;
     $destination = $this->getDestinationFilename($destination, $fileExists);
     if ($destination === FALSE) {
-      throw new FileExistsException("File '$original_source' could not be copied because a file by that name already exists in the destination directory ('$destination').");
+      throw new FileExistsException("File '$original_source' could not be copied because a file by that name already exists in the destination directory ('$original_destination').");
     }
 
     // Assert that the source and destination filenames are not the same.
@@ -493,11 +463,7 @@ class FileSystem implements FileSystemInterface {
   /**
    * {@inheritdoc}
    */
-  public function saveData($data, $destination, /* FileExists */$fileExists = FileExists::Rename) {
-    if (!$fileExists instanceof FileExists) {
-      // @phpstan-ignore staticMethod.deprecated
-      $fileExists = FileExists::fromLegacyInt($fileExists, __METHOD__);
-    }
+  public function saveData($data, $destination, FileExists $fileExists = FileExists::Rename) {
     // Write the data to a temporary file.
     $temp_name = $this->tempnam('temporary://', 'file');
     if (file_put_contents($temp_name, $data) === FALSE) {
@@ -547,11 +513,7 @@ class FileSystem implements FileSystemInterface {
   /**
    * {@inheritdoc}
    */
-  public function getDestinationFilename($destination, /* FileExists */$fileExists) {
-    if (!$fileExists instanceof FileExists) {
-      // @phpstan-ignore staticMethod.deprecated
-      $fileExists = FileExists::fromLegacyInt($fileExists, __METHOD__);
-    }
+  public function getDestinationFilename($destination, FileExists $fileExists) {
     $basename = basename($destination);
     if (!Unicode::validateUtf8($basename)) {
       throw new FileException(sprintf("Invalid filename '%s'", $basename));

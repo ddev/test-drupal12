@@ -2,8 +2,6 @@
 
 namespace Drupal\Component\FileSystem;
 
-// cspell:ignore winnt
-
 /**
  * Provides file system functions.
  */
@@ -24,6 +22,9 @@ class FileSystem {
       $directories[] = ini_get('upload_tmp_dir');
     }
 
+    // PHP may be able to find an alternative tmp directory.
+    $directories[] = sys_get_temp_dir();
+
     // Operating system specific dirs.
     if (str_starts_with(PHP_OS, 'WIN')) {
       $directories[] = 'c:\\windows\\temp';
@@ -32,8 +33,6 @@ class FileSystem {
     else {
       $directories[] = '/tmp';
     }
-    // PHP may be able to find an alternative tmp directory.
-    $directories[] = sys_get_temp_dir();
 
     foreach ($directories as $directory) {
       if (is_dir($directory) && is_writable($directory)) {

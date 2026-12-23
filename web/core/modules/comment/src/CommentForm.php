@@ -2,7 +2,6 @@
 
 namespace Drupal\comment;
 
-use Drupal\comment\Plugin\Field\FieldType\CommentItemInterface;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Utility\Html;
 use Drupal\Component\Utility\Unicode;
@@ -26,20 +25,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * @internal
  */
 class CommentForm extends ContentEntityForm {
-
-  /**
-   * The current user.
-   *
-   * @var \Drupal\Core\Session\AccountInterface
-   */
-  protected $currentUser;
-
-  /**
-   * The renderer.
-   *
-   * @var \Drupal\Core\Render\RendererInterface
-   */
-  protected $renderer;
 
   /**
    * The entity field manager.
@@ -67,7 +52,7 @@ class CommentForm extends ContentEntityForm {
    *
    * @param \Drupal\Core\Entity\EntityRepositoryInterface $entity_repository
    *   The entity repository.
-   * @param \Drupal\Core\Session\AccountInterface $current_user
+   * @param \Drupal\Core\Session\AccountInterface $currentUser
    *   The current user.
    * @param \Drupal\Core\Render\RendererInterface $renderer
    *   The renderer.
@@ -80,15 +65,13 @@ class CommentForm extends ContentEntityForm {
    */
   public function __construct(
     EntityRepositoryInterface $entity_repository,
-    AccountInterface $current_user,
-    RendererInterface $renderer,
+    protected AccountInterface $currentUser,
+    protected RendererInterface $renderer,
     EntityTypeBundleInfoInterface $entity_type_bundle_info,
     TimeInterface $time,
     ?EntityFieldManagerInterface $entity_field_manager = NULL,
   ) {
     parent::__construct($entity_repository, $entity_type_bundle_info, $time);
-    $this->currentUser = $current_user;
-    $this->renderer = $renderer;
     $this->entityFieldManager = $entity_field_manager ?: \Drupal::service('entity_field.manager');
   }
 
@@ -115,15 +98,22 @@ class CommentForm extends ContentEntityForm {
 
     // Use #comment-form as unique jump target, regardless of entity type.
     $form['#id'] = Html::getUniqueId('comment_form');
-    $form['#theme'] = ['comment_form__' . $entity->getEntityTypeId() . '__' . $entity->bundle() . '__' . $field_name, 'comment_form'];
+    $form['#theme'] = [
+      'comment_form__' . $entity->getEntityTypeId() . '__' . $entity->bundle() . '__' . $field_name,
+      'comment_form',
+    ];
 
-    $anonymous_contact = $field_definition->getSetting('anonymous');
+    $anonymous_contact = AnonymousContact::tryFrom($field_definition->getSetting('anonymous'));
     $is_admin = $comment->id() && $this->currentUser->hasPermission('administer comments');
 
     // If not replying to a comment, use our dedicated page callback for new
     // Comments on entities.
     if (!$comment->id() && !$comment->hasParentComment()) {
-      $form['#action'] = Url::fromRoute('comment.reply', ['entity_type' => $entity->getEntityTypeId(), 'entity' => $entity->id(), 'field_name' => $field_name])->toString();
+      $form['#action'] = Url::fromRoute('comment.reply', [
+        'entity_type' => $entity->getEntityTypeId(),
+        'entity' => $entity->id(),
+        'field_name' => $field_name,
+      ])->toString();
     }
 
     $comment_preview = $form_state->get('comment_preview');
@@ -185,7 +175,7 @@ class CommentForm extends ContentEntityForm {
       '#type' => 'textfield',
       '#title' => $is_admin ? $this->t('Name for @anonymous', ['@anonymous' => $config->get('anonymous')]) : $this->t('Your name'),
       '#default_value' => $author,
-      '#required' => ($this->currentUser->isAnonymous() && $anonymous_contact == CommentInterface::ANONYMOUS_MUST_CONTACT),
+      '#required' => ($this->currentUser->isAnonymous() && $anonymous_contact == AnonymousContact::Required),
       '#maxlength' => 60,
       '#access' => $this->currentUser->isAnonymous() || $is_admin,
       '#size' => 30,
@@ -206,11 +196,11 @@ class CommentForm extends ContentEntityForm {
       '#type' => 'email',
       '#title' => $this->t('Email'),
       '#default_value' => $comment->getAuthorEmail(),
-      '#required' => ($this->currentUser->isAnonymous() && $anonymous_contact == CommentInterface::ANONYMOUS_MUST_CONTACT),
+      '#required' => ($this->currentUser->isAnonymous() && $anonymous_contact == AnonymousContact::Required),
       '#maxlength' => 64,
       '#size' => 30,
       '#description' => $this->t('The content of this field is kept private and will not be shown publicly.'),
-      '#access' => ($comment->getOwner()->isAnonymous() && $is_admin) || ($this->currentUser->isAnonymous() && $anonymous_contact != CommentInterface::ANONYMOUS_MAYNOT_CONTACT),
+      '#access' => ($comment->getOwner()->isAnonymous() && $is_admin) || ($this->currentUser->isAnonymous() && $anonymous_contact != AnonymousContact::Forbidden),
     ];
 
     $form['author']['homepage'] = [
@@ -219,7 +209,7 @@ class CommentForm extends ContentEntityForm {
       '#default_value' => $comment->getHomepage(),
       '#maxlength' => 255,
       '#size' => 30,
-      '#access' => $is_admin || ($this->currentUser->isAnonymous() && $anonymous_contact != CommentInterface::ANONYMOUS_MAYNOT_CONTACT),
+      '#access' => $is_admin || ($this->currentUser->isAnonymous() && $anonymous_contact != AnonymousContact::Forbidden),
     ];
 
     // Add administrative comment publishing options.
@@ -393,7 +383,7 @@ class CommentForm extends ContentEntityForm {
       // field output.
       $field_name = $comment->getFieldName();
       $entity = clone $entity;
-      $entity->$field_name->status = CommentItemInterface::HIDDEN;
+      $entity->$field_name->status = CommentingStatus::Hidden->value;
       $build = $this->entityTypeManager
         ->getViewBuilder($entity->getEntityTypeId())
         ->view($entity);
@@ -418,7 +408,7 @@ class CommentForm extends ContentEntityForm {
     $uri = $entity->toUrl();
     $logger = $this->logger('comment');
 
-    if ($this->currentUser->hasPermission('post comments') && ($this->currentUser->hasPermission('administer comments') || $entity->{$field_name}->status == CommentItemInterface::OPEN)) {
+    if ($this->currentUser->hasPermission('post comments') && ($this->currentUser->hasPermission('administer comments') || $entity->{$field_name}->status == CommentingStatus::Open->value)) {
       $comment->save();
       $form_state->setValue('cid', $comment->id());
 

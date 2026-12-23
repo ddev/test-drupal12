@@ -17,23 +17,18 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class MediaAccessControlHandler extends EntityAccessControlHandler implements EntityHandlerInterface {
 
   /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
    * Constructs a MediaAccessControlHandler object.
    *
    * @param \Drupal\Core\Entity\EntityTypeInterface $entity_type
    *   The entity type definition.
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
    */
-  public function __construct(EntityTypeInterface $entity_type, EntityTypeManagerInterface $entity_type_manager) {
+  public function __construct(
+    EntityTypeInterface $entity_type,
+    protected EntityTypeManagerInterface $entityTypeManager,
+  ) {
     parent::__construct($entity_type);
-    $this->entityTypeManager = $entity_type_manager;
   }
 
   /**
@@ -127,7 +122,7 @@ class MediaAccessControlHandler extends EntityAccessControlHandler implements En
           $entity_access = $entity->access('view', $account, TRUE);
           if (!$entity->isDefaultRevision()) {
             $media_storage = $this->entityTypeManager->getStorage($entity->getEntityTypeId());
-            $entity_access->andIf($this->access($media_storage->load($entity->id()), 'view', $account, TRUE));
+            $entity_access = $entity_access->andIf($this->access($media_storage->load($entity->id()), 'view', $account, TRUE));
           }
 
           return AccessResult::allowed()->cachePerPermissions()->andIf($entity_access);

@@ -19,87 +19,23 @@ class SystemManager {
   use StringTranslationTrait;
 
   /**
-   * Module handler service.
-   *
-   * @var \Drupal\Core\Extension\ModuleHandlerInterface
-   */
-  protected $moduleHandler;
-
-  /**
-   * The request stack.
-   *
-   * @var \Symfony\Component\HttpFoundation\RequestStack
-   */
-  protected $requestStack;
-
-  /**
-   * The menu link tree manager.
-   *
-   * @var \Drupal\Core\Menu\MenuLinkTreeInterface
-   */
-  protected $menuTree;
-
-  /**
-   * The active menu trail service.
-   *
-   * @var \Drupal\Core\Menu\MenuActiveTrailInterface
-   */
-  protected $menuActiveTrail;
-
-  /**
-   * A static cache of menu items.
-   *
-   * @var array
-   */
-  protected $menuItems;
-
-  /**
-   * Requirement severity -- Requirement successfully met.
-   *
-   * @deprecated in drupal:11.2.0 and is removed from drupal:12.0.0. Use
-   *    \Drupal\Core\Extension\Requirement\RequirementSeverity::OK instead.
-   *
-   * @see https://www.drupal.org/node/3410939
-   */
-  const REQUIREMENT_OK = 0;
-
-  /**
-   * Requirement severity -- Warning condition; proceed but flag warning.
-   *
-   * @deprecated in drupal:11.2.0 and is removed from drupal:12.0.0. Use
-   *   \Drupal\Core\Extension\Requirement\RequirementSeverity::Warning instead.
-   *
-   * @see https://www.drupal.org/node/3410939
-   */
-  const REQUIREMENT_WARNING = 1;
-
-  /**
-   * Requirement severity -- Error condition; abort installation.
-   *
-   * @deprecated in drupal:11.2.0 and is removed from drupal:12.0.0. Use
-   *  \Drupal\Core\Extension\Requirement\RequirementSeverity::Error instead.
-   *
-   * @see https://www.drupal.org/node/3410939
-   */
-  const REQUIREMENT_ERROR = 2;
-
-  /**
    * Constructs a SystemManager object.
    *
-   * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler.
-   * @param \Symfony\Component\HttpFoundation\RequestStack $request_stack
+   * @param \Symfony\Component\HttpFoundation\RequestStack $requestStack
    *   The request stack.
-   * @param \Drupal\Core\Menu\MenuLinkTreeInterface $menu_tree
+   * @param \Drupal\Core\Menu\MenuLinkTreeInterface $menuTree
    *   The menu tree manager.
-   * @param \Drupal\Core\Menu\MenuActiveTrailInterface $menu_active_trail
+   * @param \Drupal\Core\Menu\MenuActiveTrailInterface $menuActiveTrail
    *   The active menu trail service.
    */
-  public function __construct(ModuleHandlerInterface $module_handler, RequestStack $request_stack, MenuLinkTreeInterface $menu_tree, MenuActiveTrailInterface $menu_active_trail) {
-    $this->moduleHandler = $module_handler;
-    $this->requestStack = $request_stack;
-    $this->menuTree = $menu_tree;
-    $this->menuActiveTrail = $menu_active_trail;
+  public function __construct(
+    protected ModuleHandlerInterface $moduleHandler,
+    protected RequestStack $requestStack,
+    protected MenuLinkTreeInterface $menuTree,
+    protected MenuActiveTrailInterface $menuActiveTrail,
+  ) {
   }
 
   /**
@@ -142,27 +78,6 @@ class SystemManager {
     });
 
     return $requirements;
-  }
-
-  /**
-   * Extracts the highest severity from the requirements array.
-   *
-   * @param array $requirements
-   *   An array of requirements, in the same format as is returned by
-   *   hook_requirements().
-   *
-   * @return int
-   *   The highest severity in the array.
-   *
-   * @deprecated in drupal:11.2.0 and is removed from drupal:12.0.0. Use
-   *   \Drupal\Core\Extension\Requirement\RequirementSeverity::getMaxSeverity()
-   *   instead.
-   *
-   * @see https://www.drupal.org/node/3410939
-   */
-  public function getMaxSeverity(&$requirements) {
-    @trigger_error(__METHOD__ . '() is deprecated in drupal:11.2.0 and is removed from drupal:12.0.0. Use ' . RequirementSeverity::class . '::maxSeverityFromRequirements() instead. See https://www.drupal.org/node/3410939', \E_USER_DEPRECATED);
-    return RequirementSeverity::maxSeverityFromRequirements($requirements)->value;
   }
 
   /**

@@ -11,41 +11,47 @@
 
 namespace Symfony\Component\Console\Attribute;
 
+use Symfony\Component\Console\Attribute\Reflection\DocBlockTypeResolver;
 use Symfony\Component\Console\Attribute\Reflection\ReflectionMember;
 use Symfony\Component\Console\Completion\CompletionInput;
+use Symfony\Component\Console\Completion\CompletionSuggestions;
 use Symfony\Component\Console\Completion\Suggestion;
-use Symfony\Component\Console\Exception\InvalidArgumentException;
 use Symfony\Component\Console\Exception\LogicException;
+use Symfony\Component\Console\Input\File\InputFileType;
 use Symfony\Component\Console\Input\InputArgument;
-use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\String\UnicodeString;
 
 #[\Attribute(\Attribute::TARGET_PARAMETER | \Attribute::TARGET_PROPERTY)]
 class Argument
 {
-    private const ALLOWED_TYPES = ['string', 'bool', 'int', 'float', 'array'];
+    public string $description;
+    public mixed $default = null;
+    public array|\Closure $suggestedValues;
 
-    private string|bool|int|float|array|null $default = null;
-    private array|\Closure $suggestedValues;
-    private ?int $mode = null;
     /**
+     * @internal
+     *
      * @var string|class-string<\BackedEnum>
      */
-    private string $typeName = '';
+    public string $typeName = '';
+    private ?int $mode = null;
     private ?InteractiveAttributeInterface $interactiveAttribute = null;
+    private array $possibleValues = [];
 
     /**
      * Represents a console command <argument> definition.
      *
      * If unset, the `name` value will be inferred from the parameter definition.
      *
-     * @param array<string|Suggestion>|callable(CompletionInput):list<string|Suggestion> $suggestedValues The values used for input completion
+     * @param string|(callable():string)                                                                        $description     The description of the argument, displayed with the help page
+     * @param array<string|Suggestion>|callable(CompletionInput, CompletionSuggestions):list<string|Suggestion> $suggestedValues The values used for input completion
      */
     public function __construct(
-        public string $description = '',
+        string|callable $description = '',
         public string $name = '',
         array|callable $suggestedValues = [],
     ) {
+        $this->description = \is_string($description) ? $description : $description();
         $this->suggestedValues = \is_callable($suggestedValues) ? $suggestedValues(...) : $suggestedValues;
     }
 
@@ -68,11 +74,6 @@ class Argument
         }
 
         $self->typeName = $type->getName();
-        $isBackedEnum = is_subclass_of($self->typeName, \BackedEnum::class);
-
-        if (!\in_array($self->typeName, self::ALLOWED_TYPES, true) && !$isBackedEnum) {
-            throw new LogicException(\sprintf('The type "%s" on %s "$%s" of "%s" is not supported as a command argument. Only "%s" types and backed enums are allowed.', $self->typeName, $reflection->getMemberName(), $name, $reflection->getSourceName(), implode('", "', self::ALLOWED_TYPES)));
-        }
 
         if (!$self->name) {
             $self->name = (new UnicodeString($name))->kebab();
@@ -80,9 +81,9 @@ class Argument
 
         $self->default = $reflection->hasDefaultValue() ? $reflection->getDefaultValue() : null;
 
-        $isOptional = $reflection->hasDefaultValue() || $reflection->isNullable();
+        $isOptional = $reflection->hasDefaultValue() || $reflection->isNullable() || $reflection->isVariadic();
         $self->mode = $isOptional ? InputArgument::OPTIONAL : InputArgument::REQUIRED;
-        if ('array' === $self->typeName) {
+        if ('array' === $self->typeName || $reflection->isVariadic()) {
             $self->mode |= InputArgument::IS_ARRAY;
         }
 
@@ -92,13 +93,29 @@ class Argument
             $self->suggestedValues = [$instance, $self->suggestedValues[1]];
         }
 
-        if ($isBackedEnum && !$self->suggestedValues) {
-            $self->suggestedValues = array_column($self->typeName::cases(), 'value');
+        if (is_subclass_of($self->typeName, \BackedEnum::class)) {
+            $self->possibleValues = array_column($self->typeName::cases(), 'value');
+        } elseif ('array' === $self->typeName && null !== ($itemClass = DocBlockTypeResolver::resolveArrayItemClass($member)) && is_subclass_of($itemClass, \BackedEnum::class)) {
+            $self->possibleValues = array_column($itemClass::cases(), 'value');
         }
 
-        $self->interactiveAttribute = Ask::tryFrom($member, $self->name);
+        if (!$self->suggestedValues) {
+            $self->suggestedValues = $self->possibleValues;
+        }
 
-        if ($self->interactiveAttribute && $isOptional) {
+        if (!$self->suggestedValues && (InputFileType::isInputFile($reflection) || InputFileType::isInputFileCollection($reflection))) {
+            $self->suggestedValues = static function (CompletionInput $input, CompletionSuggestions $suggestions): array {
+                $suggestions->suggestPaths();
+
+                return [];
+            };
+        }
+
+        $self->interactiveAttribute = Ask::tryFrom($member, $self->name) ?? AskChoice::tryFrom($member, $self->name);
+
+        // A variadic argument is optional at the CLI but, like an array argument, collects
+        // values until an empty answer, so it stays compatible with an interactive attribute.
+        if ($self->interactiveAttribute && $isOptional && !$reflection->isVariadic()) {
             throw new LogicException(\sprintf('The %s "$%s" argument of "%s" cannot be both interactive and optional.', $reflection->getMemberName(), $self->name, $reflection->getSourceName()));
         }
 
@@ -111,22 +128,47 @@ class Argument
     public function toInputArgument(): InputArgument
     {
         $suggestedValues = \is_callable($this->suggestedValues) ? ($this->suggestedValues)(...) : $this->suggestedValues;
+        $description = $this->possibleValues ? ('' !== $this->description ? $this->description.' ' : '').'[possible values: '.implode(', ', $this->possibleValues).']' : $this->description;
 
-        return new InputArgument($this->name, $this->mode, $this->description, $this->default, $suggestedValues);
+        return new InputArgument($this->name, $this->mode, $description, $this->default, $suggestedValues);
     }
 
     /**
      * @internal
      */
-    public function resolveValue(InputInterface $input): mixed
+    public static function toInt(string $value): ?int
     {
-        $value = $input->getArgument($this->name);
-
-        if (is_subclass_of($this->typeName, \BackedEnum::class) && (\is_string($value) || \is_int($value))) {
-            return $this->typeName::tryFrom($value) ?? throw InvalidArgumentException::fromEnumValue($this->name, $value, $this->suggestedValues);
+        if (!is_numeric($value)) {
+            return null;
         }
 
-        return $value;
+        $number = $value + 0;
+
+        if (\is_int($number)) {
+            return $number;
+        }
+
+        return false !== strpbrk($value, '.eE') && \PHP_INT_MIN <= $number && $number < \PHP_INT_MAX && floor($number) === $number ? (int) $number : null;
+    }
+
+    /**
+     * @internal
+     *
+     * @param class-string<\BackedEnum> $typeName
+     */
+    public static function resolveBackedEnum(string $typeName, string|int $value): ?\BackedEnum
+    {
+        if (\is_string($value) && is_numeric($value) && ($backingType = (new \ReflectionEnum($typeName))->getBackingType()) instanceof \ReflectionNamedType && 'int' === $backingType->getName()) {
+            if (null === $value = self::toInt($value)) {
+                return null;
+            }
+        }
+
+        try {
+            return $typeName::tryFrom($value);
+        } catch (\TypeError) {
+            return null;
+        }
     }
 
     /**

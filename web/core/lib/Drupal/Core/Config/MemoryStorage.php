@@ -15,23 +15,17 @@ class MemoryStorage implements StorageInterface {
   protected $config;
 
   /**
-   * The storage collection.
-   *
-   * @var string
-   */
-  protected $collection;
-
-  /**
    * Constructs a new MemoryStorage.
    *
    * @param string $collection
    *   (optional) The collection to store configuration in. Defaults to the
    *   default collection.
    */
-  public function __construct($collection = StorageInterface::DEFAULT_COLLECTION) {
-    $this->collection = $collection;
+  public function __construct(
+    protected $collection = StorageInterface::DEFAULT_COLLECTION,
+  ) {
     $this->config = new \ArrayObject();
-    $this->config[$collection] = [];
+    $this->config[$this->collection] = [];
   }
 
   /**
@@ -56,7 +50,14 @@ class MemoryStorage implements StorageInterface {
    * {@inheritdoc}
    */
   public function readMultiple(array $names) {
-    return array_intersect_key($this->config[$this->collection], array_flip($names));
+    $items = [];
+    foreach ($names as $name) {
+      $value = $this->read($name);
+      if (!empty($value)) {
+        $items[$name] = $value;
+      }
+    }
+    return $items;
   }
 
   /**

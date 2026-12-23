@@ -64,8 +64,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * with the machine name "system.maintenance" as "system.maintenance.message",
  * coupled with the relevant langcode as obtained from the
  * "d6_variable_translation" source plugin.
- *
- * @see \Drupal\migrate_drupal\Plugin\migrate\source\d6\VariableTranslation
  */
 #[MigrateDestination('config')]
 class Config extends DestinationBase implements ContainerFactoryPluginInterface, DependentPluginInterface {
@@ -78,14 +76,6 @@ class Config extends DestinationBase implements ContainerFactoryPluginInterface,
    * @var \Drupal\Core\Config\Config
    */
   protected $config;
-
-  /**
-   * The language manager.
-   *
-   * @var \Drupal\Core\Language\LanguageManagerInterface
-   */
-  // phpcs:ignore Drupal.NamingConventions.ValidVariableName.LowerCamelName
-  protected $language_manager;
 
   /**
    * Constructs a Config destination object.
@@ -111,12 +101,11 @@ class Config extends DestinationBase implements ContainerFactoryPluginInterface,
     $plugin_definition,
     MigrationInterface $migration,
     ConfigFactoryInterface $config_factory,
-    LanguageManagerInterface $language_manager,
+    protected LanguageManagerInterface $language_manager,
     protected TypedConfigManagerInterface $typedConfigManager,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition, $migration);
     $this->config = $config_factory->getEditable($configuration['config_name']);
-    $this->language_manager = $language_manager;
     if ($this->isTranslationDestination()) {
       $this->supportsRollback = TRUE;
     }

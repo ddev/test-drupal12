@@ -260,12 +260,10 @@
       const $context = $(context);
       let $form = $context;
       // The add handler form may have an id of views-ui-add-handler-form--n.
-      if (
-        !(
-          context instanceof HTMLElement &&
-          context.matches('form[id^="views-ui-add-handler-form"]')
-        )
-      ) {
+      if (!(
+        context instanceof HTMLElement &&
+        context.matches('form[id^="views-ui-add-handler-form"]')
+      )) {
         $form = $context.find('form[id^="views-ui-add-handler-form"]');
       }
       if (once('views-ui-add-handler-form', $form).length) {
@@ -328,7 +326,6 @@
       for (let i = 0; i < this.checkedItems.length; i++) {
         if (i === position) {
           this.checkedItems.splice(i, 1);
-          i--;
           break;
         }
       }
@@ -385,7 +382,9 @@
           'Add',
         )}</a><ul class="action-list" style="display:none;"></ul></li>`,
       );
-      const $displayButtons = $menu.nextAll('input.add-display').detach();
+      const $displayButtons = $menu
+        .nextAll('input.add-display, button.add-display')
+        .detach();
       $displayButtons
         .appendTo($addDisplayDropdown.find('.action-list'))
         .wrap('<li>')
@@ -454,12 +453,10 @@
       const $context = $(context);
       let $form = $context;
       // The add handler form may have an id of views-ui-add-handler-form--n.
-      if (
-        !(
-          context instanceof HTMLElement &&
-          context.matches('form[id^="views-ui-add-handler-form"]')
-        )
-      ) {
+      if (!(
+        context instanceof HTMLElement &&
+        context.matches('form[id^="views-ui-add-handler-form"]')
+      )) {
         $form = $context.find('form[id^="views-ui-add-handler-form"]');
       }
       // Make sure we don't add more than one event handler to the same form.

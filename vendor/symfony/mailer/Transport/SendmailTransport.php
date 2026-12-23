@@ -87,6 +87,11 @@ class SendmailTransport extends AbstractTransport
         return 'smtp://sendmail';
     }
 
+    public function stop(): void
+    {
+        $this->transport?->stop();
+    }
+
     protected function doSend(SentMessage $message): void
     {
         $this->getLogger()->debug(\sprintf('Email transport "%s" starting', __CLASS__));
@@ -107,6 +112,9 @@ class SendmailTransport extends AbstractTransport
             $chunks = AbstractStream::replace("\n.", "\n..", $chunks);
         }
 
+        if ($recipients) {
+            $command .= ' --';
+        }
         foreach ($recipients as $recipient) {
             $command .= ' '.escapeshellarg($recipient->getEncodedAddress());
         }

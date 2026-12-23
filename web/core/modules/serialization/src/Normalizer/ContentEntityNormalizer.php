@@ -11,15 +11,25 @@ use Drupal\Core\TypedData\TypedDataInternalPropertiesHelper;
 class ContentEntityNormalizer extends EntityNormalizer {
 
   /**
-   * {@inheritdoc}
+   * Normalizes data into a set of arrays/scalars.
+   *
+   * @param object $entity
+   *   Data to normalize.
+   * @param string|null $format
+   *   Format the normalization result will be encoded as.
+   * @param array<string, mixed> $context
+   *   Context options for the normalizer.
+   *
+   * @return array
+   *   The normalized data.
    */
-  public function normalize($entity, $format = NULL, array $context = []): array|string|int|float|bool|\ArrayObject|NULL {
+  public function normalize($entity, $format = NULL, array $context = []): array {
     $context += [
       'account' => NULL,
     ];
 
     $attributes = [];
-    /** @var \Drupal\Core\Entity\Entity $entity */
+    /** @var \Drupal\Core\Entity\EntityInterface $entity */
     foreach (TypedDataInternalPropertiesHelper::getNonInternalProperties($entity->getTypedData()) as $name => $field_items) {
       if ($field_items->access('view', $context['account'])) {
         $attributes[$name] = $this->serializer->normalize($field_items, $format, $context);

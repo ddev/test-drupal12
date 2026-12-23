@@ -34,13 +34,6 @@ class LayoutBuilder extends RenderElementBase implements ContainerFactoryPluginI
   use LayoutBuilderHighlightTrait;
 
   /**
-   * The event dispatcher.
-   *
-   * @var \Symfony\Contracts\EventDispatcher\EventDispatcherInterface
-   */
-  protected $eventDispatcher;
-
-  /**
    * Constructs a new LayoutBuilder.
    *
    * @param array $configuration
@@ -49,12 +42,16 @@ class LayoutBuilder extends RenderElementBase implements ContainerFactoryPluginI
    *   The plugin ID for the plugin instance.
    * @param mixed $plugin_definition
    *   The plugin implementation definition.
-   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $event_dispatcher
+   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $eventDispatcher
    *   The event dispatcher service.
    */
-  public function __construct(array $configuration, $plugin_id, $plugin_definition, EventDispatcherInterface $event_dispatcher) {
+  public function __construct(
+    array $configuration,
+    $plugin_id,
+    $plugin_definition,
+    protected EventDispatcherInterface $eventDispatcher,
+  ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
-    $this->eventDispatcher = $event_dispatcher;
   }
 
   /**
@@ -243,7 +240,10 @@ class LayoutBuilder extends RenderElementBase implements ContainerFactoryPluginI
         $title = $this->t('Add section <span class="visually-hidden">at start of layout</span>');
       }
       else {
-        $title = $this->t('Add section <span class="visually-hidden">between @first and @second</span>', ['@first' => $delta, '@second' => $delta + 1]);
+        $title = $this->t('Add section <span class="visually-hidden">between @first and @second</span>', [
+          '@first' => $delta,
+          '@second' => $delta + 1,
+        ]);
       }
     }
 
@@ -333,7 +333,10 @@ class LayoutBuilder extends RenderElementBase implements ContainerFactoryPluginI
       $build[$region]['layout_builder_add_block']['link'] = [
         '#type' => 'link',
         // Add one to the current delta since it is zero-indexed.
-        '#title' => $this->t('Add block <span class="visually-hidden">in @section, @region region</span>', ['@section' => $section_label, '@region' => $region_labels[$region]]),
+        '#title' => $this->t('Add block <span class="visually-hidden">in @section, @region region</span>', [
+          '@section' => $section_label,
+          '@region' => $region_labels[$region],
+        ]),
         '#url' => Url::fromRoute('layout_builder.choose_block',
           [
             'section_storage_type' => $storage_type,

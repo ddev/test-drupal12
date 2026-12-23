@@ -22,23 +22,18 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 class BlockContentAccessControlHandler extends EntityAccessControlHandler implements EntityHandlerInterface {
 
   /**
-   * The event dispatcher.
-   *
-   * @var \Symfony\Contracts\EventDispatcher\EventDispatcherInterface
-   */
-  protected $eventDispatcher;
-
-  /**
    * BlockContentAccessControlHandler constructor.
    *
    * @param \Drupal\Core\Entity\EntityTypeInterface $entity_type
    *   The entity type.
-   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $dispatcher
+   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $eventDispatcher
    *   The event dispatcher.
    */
-  public function __construct(EntityTypeInterface $entity_type, EventDispatcherInterface $dispatcher) {
+  public function __construct(
+    EntityTypeInterface $entity_type,
+    protected EventDispatcherInterface $eventDispatcher,
+  ) {
     parent::__construct($entity_type);
-    $this->eventDispatcher = $dispatcher;
   }
 
   /**
@@ -61,10 +56,15 @@ class BlockContentAccessControlHandler extends EntityAccessControlHandler implem
     $access = AccessResult::allowedIfHasPermissions($account, ['administer block content']);
     if (!$access->isAllowed()) {
       $access = match ($operation) {
-        // Allow view and update access to user with the 'edit any (type) block
-        // content' permission or the 'administer block content' permission.
+        // Allow view access if the block is published, or the user has either
+        // "access block library" or "view unpublished block content"
+        // permissions.
         'view' => AccessResult::allowedIf($entity->isPublished())
-          ->orIf(AccessResult::allowedIfHasPermission($account, 'access block library')),
+          ->orIf(AccessResult::allowedIfHasPermissions($account, [
+            'access block library',
+            'view unpublished block content',
+          ], 'OR'))
+          ->addCacheableDependency($entity),
         'update' => AccessResult::allowedIfHasPermission($account, 'edit any ' . $bundle . ' block content'),
         'delete' => AccessResult::allowedIfHasPermission($account, 'delete any ' . $bundle . ' block content'),
         // Revisions.

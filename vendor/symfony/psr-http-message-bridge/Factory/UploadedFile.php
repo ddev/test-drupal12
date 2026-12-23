@@ -23,6 +23,9 @@ class UploadedFile extends BaseUploadedFile
 {
     private bool $test = false;
 
+    /**
+     * @param-immediately-invoked-callable $getTemporaryPath
+     */
     public function __construct(
         private readonly UploadedFileInterface $psrUploadedFile,
         callable $getTemporaryPath,
@@ -30,7 +33,7 @@ class UploadedFile extends BaseUploadedFile
         $error = $psrUploadedFile->getError();
         $path = '';
 
-        if (\UPLOAD_ERR_NO_FILE !== $error) {
+        if (\UPLOAD_ERR_OK === $error) {
             $path = $psrUploadedFile->getStream()->getMetadata('uri') ?? '';
 
             if ($this->test = !\is_string($path) || !is_uploaded_file($path)) {

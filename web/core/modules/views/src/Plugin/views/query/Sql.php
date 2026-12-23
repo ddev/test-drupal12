@@ -139,20 +139,6 @@ class Sql extends QueryPluginBase {
   protected $noDistinct;
 
   /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * The database-specific date handler.
-   *
-   * @var \Drupal\views\Plugin\views\query\DateSqlInterface
-   */
-  protected $dateSql;
-
-  /**
    * The messenger.
    *
    * @var \Drupal\Core\Messenger\MessengerInterface
@@ -174,9 +160,9 @@ class Sql extends QueryPluginBase {
    *   The plugin ID for the plugin instance.
    * @param mixed $plugin_definition
    *   The plugin implementation definition.
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
-   * @param \Drupal\views\Plugin\views\query\DateSqlInterface $date_sql
+   * @param \Drupal\views\Plugin\views\query\DateSqlInterface $dateSql
    *   The database-specific date handler.
    * @param \Drupal\Core\Messenger\MessengerInterface $messenger
    *   The messenger.
@@ -185,18 +171,15 @@ class Sql extends QueryPluginBase {
     array $configuration,
     $plugin_id,
     $plugin_definition,
-    EntityTypeManagerInterface $entity_type_manager,
+    protected EntityTypeManagerInterface $entityTypeManager,
     #[Autowire(service: 'views.date_sql')]
-    DateSqlInterface $date_sql,
+    protected DateSqlInterface $dateSql,
     MessengerInterface $messenger,
   ) {
     // By default, use AND operator to connect WHERE groups.
     $this->groupOperator = 'AND';
 
     parent::__construct($configuration, $plugin_id, $plugin_definition);
-
-    $this->entityTypeManager = $entity_type_manager;
-    $this->dateSql = $date_sql;
     $this->messenger = $messenger;
   }
 
@@ -345,7 +328,7 @@ class Sql extends QueryPluginBase {
       '#title' => $this->t('Query Tags'),
       '#description' => $this->t('If set, these tags will be appended to the query and can be used to identify the query in a module. This can be helpful for altering queries.'),
       '#default_value' => implode(', ', $this->options['query_tags']),
-      '#element_validate' => ['views_element_validate_tags'],
+      '#element_validate' => [[static::class, 'elementValidateTags']],
     ];
   }
 
@@ -1543,7 +1526,9 @@ class Sql extends QueryPluginBase {
 
       // Add additional arguments as a fake condition.
       // XXX: this doesn't work, because PDO mandates that all bound arguments
-      // are used on the query. TODO: Find a better way to do this.
+      // are used on the query.
+      // @todo Find a better way to do this in
+      //   https://www.drupal.org/project/drupal/issues/3641164
       if (!empty($additional_arguments)) {
         // $query->where('1 = 1', $additional_arguments);
         // $count_query->where('1 = 1', $additional_arguments);
@@ -1906,6 +1891,21 @@ class Sql extends QueryPluginBase {
    */
   public function getDateFormat($field, $format, $string_date = FALSE) {
     return $this->dateSql->getDateFormat($field, $format);
+  }
+
+  /**
+   * Validation callback for query tags.
+   *
+   * @internal
+   */
+  public static function elementValidateTags(array &$element, FormStateInterface $form_state): void {
+    $values = array_map('trim', explode(',', $element['#value']));
+    foreach ($values as $value) {
+      if (preg_match("/[^a-z_]/", $value)) {
+        $form_state->setError($element, t('The query tags may only contain lower-case alphabetical characters and underscores.'));
+        return;
+      }
+    }
   }
 
 }

@@ -18,20 +18,14 @@ use Symfony\Component\Routing\Route;
 class LatestRevisionCheck implements AccessInterface {
 
   /**
-   * The moderation information service.
-   *
-   * @var \Drupal\content_moderation\ModerationInformationInterface
-   */
-  protected $moderationInfo;
-
-  /**
    * Constructs a new LatestRevisionCheck.
    *
-   * @param \Drupal\content_moderation\ModerationInformationInterface $moderation_information
+   * @param \Drupal\content_moderation\ModerationInformationInterface $moderationInfo
    *   The moderation information service.
    */
-  public function __construct(ModerationInformationInterface $moderation_information) {
-    $this->moderationInfo = $moderation_information;
+  public function __construct(
+    protected ModerationInformationInterface $moderationInfo,
+  ) {
   }
 
   /**
@@ -57,10 +51,16 @@ class LatestRevisionCheck implements AccessInterface {
     $entity = $this->loadEntity($route, $route_match);
     if ($this->moderationInfo->hasPendingRevision($entity)) {
       // Check the global permissions first.
-      $access_result = AccessResult::allowedIfHasPermissions($account, ['view latest version', 'view any unpublished content']);
+      $access_result = AccessResult::allowedIfHasPermissions($account, [
+        'view latest version',
+        'view any unpublished content',
+      ]);
       if (!$access_result->isAllowed()) {
         // Check entity owner access.
-        $owner_access = AccessResult::allowedIfHasPermissions($account, ['view latest version', 'view own unpublished content']);
+        $owner_access = AccessResult::allowedIfHasPermissions($account, [
+          'view latest version',
+          'view own unpublished content',
+        ]);
         $owner_access = $owner_access->andIf((AccessResult::allowedIf($entity instanceof EntityOwnerInterface && ($entity->getOwnerId() == $account->id()))));
         $access_result = $access_result->orIf($owner_access);
       }

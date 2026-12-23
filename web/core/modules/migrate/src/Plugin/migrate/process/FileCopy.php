@@ -53,27 +53,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class FileCopy extends FileProcessBase implements ContainerFactoryPluginInterface {
 
   /**
-   * The stream wrapper manager service.
-   *
-   * @var \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface
-   */
-  protected $streamWrapperManager;
-
-  /**
-   * The file system service.
-   *
-   * @var \Drupal\Core\File\FileSystemInterface
-   */
-  protected $fileSystem;
-
-  /**
-   * An instance of the download process plugin.
-   *
-   * @var \Drupal\migrate\Plugin\MigrateProcessInterface
-   */
-  protected $downloadPlugin;
-
-  /**
    * Constructs a file_copy process plugin.
    *
    * @param array $configuration
@@ -82,21 +61,25 @@ class FileCopy extends FileProcessBase implements ContainerFactoryPluginInterfac
    *   The plugin ID.
    * @param array $plugin_definition
    *   The plugin definition.
-   * @param \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface $stream_wrappers
+   * @param \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface $streamWrapperManager
    *   The stream wrapper manager service.
-   * @param \Drupal\Core\File\FileSystemInterface $file_system
+   * @param \Drupal\Core\File\FileSystemInterface $fileSystem
    *   The file system service.
-   * @param \Drupal\migrate\Plugin\MigrateProcessInterface $download_plugin
+   * @param \Drupal\migrate\Plugin\MigrateProcessInterface $downloadPlugin
    *   An instance of the download plugin for handling remote URIs.
    */
-  public function __construct(array $configuration, $plugin_id, array $plugin_definition, StreamWrapperManagerInterface $stream_wrappers, FileSystemInterface $file_system, MigrateProcessInterface $download_plugin) {
+  public function __construct(
+    array $configuration,
+    $plugin_id,
+    array $plugin_definition,
+    protected StreamWrapperManagerInterface $streamWrapperManager,
+    protected FileSystemInterface $fileSystem,
+    protected MigrateProcessInterface $downloadPlugin,
+  ) {
     $configuration += [
       'move' => FALSE,
     ];
     parent::__construct($configuration, $plugin_id, $plugin_definition);
-    $this->streamWrapperManager = $stream_wrappers;
-    $this->fileSystem = $file_system;
-    $this->downloadPlugin = $download_plugin;
   }
 
   /**
@@ -165,18 +148,14 @@ class FileCopy extends FileProcessBase implements ContainerFactoryPluginInterfac
    *   The source path or URI.
    * @param string $destination
    *   The destination path or URI.
-   * @param \Drupal\Core\File\FileExists|int $fileExists
+   * @param \Drupal\Core\File\FileExists $fileExists
    *   (optional) FileExists::Replace (default) or
    *   FileExists::Rename.
    *
    * @return string|false
    *   File destination on success, FALSE on failure.
    */
-  protected function writeFile($source, $destination, FileExists|int $fileExists = FileExists::Replace) {
-    if (!$fileExists instanceof FileExists) {
-      // @phpstan-ignore staticMethod.deprecated
-      $fileExists = FileExists::fromLegacyInt($fileExists, __METHOD__);
-    }
+  protected function writeFile($source, $destination, FileExists $fileExists = FileExists::Replace) {
     // Check if there is a destination available for copying. If there isn't,
     // it already exists at the destination and the replace flag tells us to not
     // replace it. In that case, return the original destination.

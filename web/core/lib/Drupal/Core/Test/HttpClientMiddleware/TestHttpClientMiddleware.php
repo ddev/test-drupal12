@@ -14,7 +14,7 @@ class TestHttpClientMiddleware {
   /**
    * HTTP middleware that replaces the user agent for test requests.
    */
-  public function __invoke() {
+  public function __invoke(): \Closure {
     // If the database prefix is being used to run the tests in a copied
     // database, then set the User-Agent header to the database prefix so that
     // any calls to other Drupal pages will run the test-prefixed database. The
@@ -46,8 +46,7 @@ class TestHttpClientMiddleware {
                   if (count($parameters) === 3) {
                     if ($parameters[1] === 'User deprecated function') {
                       // Fire the same deprecation message to allow it to be
-                      // collected by
-                      // \Drupal\TestTools\Extension\DeprecationBridge\DeprecationHandler::collectActualDeprecation().
+                      // collected by PHPUnit.
                       // phpcs:ignore Drupal.Semantics.FunctionTriggerError
                       @trigger_error((string) $parameters[0], E_USER_DEPRECATED);
                     }

@@ -2,6 +2,7 @@
 
 namespace Drupal\comment\Plugin\Validation\Constraint;
 
+use Drupal\comment\AnonymousContact;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\user\UserStorageInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -15,20 +16,14 @@ use Symfony\Component\Validator\ConstraintValidator;
 class CommentNameConstraintValidator extends ConstraintValidator implements ContainerInjectionInterface {
 
   /**
-   * User storage handler.
-   *
-   * @var \Drupal\user\UserStorageInterface
-   */
-  protected $userStorage;
-
-  /**
    * Constructs a new CommentNameConstraintValidator.
    *
-   * @param \Drupal\user\UserStorageInterface $user_storage
+   * @param \Drupal\user\UserStorageInterface $userStorage
    *   The user storage handler.
    */
-  public function __construct(UserStorageInterface $user_storage) {
-    $this->userStorage = $user_storage;
+  public function __construct(
+    protected UserStorageInterface $userStorage,
+  ) {
   }
 
   /**
@@ -69,7 +64,7 @@ class CommentNameConstraintValidator extends ConstraintValidator implements Cont
     // can't validate this without a valid commented entity, which will fail
     // the validation elsewhere.
     if ($owner_id === 0 && empty($author_name) && $entity->getCommentedEntity() && $entity->getFieldName() &&
-      $this->getAnonymousContactDetailsSetting($entity) === CommentInterface::ANONYMOUS_MUST_CONTACT) {
+      $this->getAnonymousContactDetailsSetting($entity) === AnonymousContact::Required) {
       $this->context->buildViolation($constraint->messageRequired)
         ->atPath('name')
         ->addViolation();
@@ -82,15 +77,15 @@ class CommentNameConstraintValidator extends ConstraintValidator implements Cont
    * @param \Drupal\comment\CommentInterface $comment
    *   The entity.
    *
-   * @return int
+   * @return \Drupal\comment\AnonymousContact
    *   The anonymous contact setting.
    */
-  protected function getAnonymousContactDetailsSetting(CommentInterface $comment) {
-    return $comment
+  protected function getAnonymousContactDetailsSetting(CommentInterface $comment): AnonymousContact {
+    return AnonymousContact::tryFrom($comment
       ->getCommentedEntity()
       ->get($comment->getFieldName())
       ->getFieldDefinition()
-      ->getSetting('anonymous');
+      ->getSetting('anonymous'));
   }
 
 }

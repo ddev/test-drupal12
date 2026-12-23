@@ -10,20 +10,6 @@ use Drupal\Core\Database\Connection;
 class SelectExtender implements SelectInterface {
 
   /**
-   * The Select query object we are extending/decorating.
-   *
-   * @var \Drupal\Core\Database\Query\SelectInterface
-   */
-  protected $query;
-
-  /**
-   * The connection object on which to run this query.
-   *
-   * @var \Drupal\Core\Database\Connection
-   */
-  protected $connection;
-
-  /**
    * A unique identifier for this query object.
    *
    * @var string
@@ -37,10 +23,11 @@ class SelectExtender implements SelectInterface {
    */
   protected $placeholder = 0;
 
-  public function __construct(SelectInterface $query, Connection $connection) {
-    $this->uniqueIdentifier = uniqid('', TRUE);
-    $this->query = $query;
-    $this->connection = $connection;
+  public function __construct(
+    protected SelectInterface $query,
+    protected Connection $connection,
+  ) {
+    $this->uniqueIdentifier = bin2hex(random_bytes(12));
   }
 
   /**
@@ -75,15 +62,15 @@ class SelectExtender implements SelectInterface {
   /**
    * {@inheritdoc}
    */
-  public function hasAllTags() {
-    return call_user_func_array([$this->query, 'hasAllTags'], func_get_args());
+  public function hasAllTags(string ...$tags) {
+    return call_user_func_array([$this->query, 'hasAllTags'], $tags);
   }
 
   /**
    * {@inheritdoc}
    */
-  public function hasAnyTag() {
-    return call_user_func_array([$this->query, 'hasAnyTag'], func_get_args());
+  public function hasAnyTag(string ...$tags) {
+    return call_user_func_array([$this->query, 'hasAnyTag'], $tags);
   }
 
   /**
@@ -265,6 +252,13 @@ class SelectExtender implements SelectInterface {
    */
   public function &getTables() {
     return $this->query->getTables();
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function &getRange(): ?array {
+    return $this->query->getRange();
   }
 
   /**
@@ -493,7 +487,7 @@ class SelectExtender implements SelectInterface {
    * {@inheritdoc}
    */
   public function __clone() {
-    $this->uniqueIdentifier = uniqid('', TRUE);
+    $this->uniqueIdentifier = bin2hex(random_bytes(12));
 
     // We need to deep-clone the query we're wrapping, which in turn may
     // deep-clone other objects.  Exciting!

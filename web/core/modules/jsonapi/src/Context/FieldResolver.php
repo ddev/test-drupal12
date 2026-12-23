@@ -71,70 +71,29 @@ use Drupal\Core\Session\AccountInterface;
 class FieldResolver {
 
   /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * The field manager.
-   *
-   * @var \Drupal\Core\Entity\EntityFieldManagerInterface
-   */
-  protected $fieldManager;
-
-  /**
-   * The entity type bundle information service.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeBundleInfoInterface
-   */
-  protected $entityTypeBundleInfo;
-
-  /**
-   * The JSON:API resource type repository service.
-   *
-   * @var \Drupal\jsonapi\ResourceType\ResourceTypeRepositoryInterface
-   */
-  protected $resourceTypeRepository;
-
-  /**
-   * The module handler.
-   *
-   * @var \Drupal\Core\Extension\ModuleHandlerInterface
-   */
-  protected $moduleHandler;
-
-  /**
-   * The current user account.
-   *
-   * @var \Drupal\Core\Session\AccountInterface
-   */
-  protected $currentUser;
-
-  /**
    * Creates a FieldResolver instance.
    *
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
-   * @param \Drupal\Core\Entity\EntityFieldManagerInterface $field_manager
+   * @param \Drupal\Core\Entity\EntityFieldManagerInterface $fieldManager
    *   The field manager.
-   * @param \Drupal\Core\Entity\EntityTypeBundleInfoInterface $entity_type_bundle_info
+   * @param \Drupal\Core\Entity\EntityTypeBundleInfoInterface $entityTypeBundleInfo
    *   The bundle info service.
-   * @param \Drupal\jsonapi\ResourceType\ResourceTypeRepositoryInterface $resource_type_repository
+   * @param \Drupal\jsonapi\ResourceType\ResourceTypeRepositoryInterface $resourceTypeRepository
    *   The resource type repository.
-   * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler.
-   * @param \Drupal\Core\Session\AccountInterface $current_user
+   * @param \Drupal\Core\Session\AccountInterface $currentUser
    *   The current user account.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityFieldManagerInterface $field_manager, EntityTypeBundleInfoInterface $entity_type_bundle_info, ResourceTypeRepositoryInterface $resource_type_repository, ModuleHandlerInterface $module_handler, AccountInterface $current_user) {
-    $this->currentUser = $current_user;
-    $this->entityTypeManager = $entity_type_manager;
-    $this->fieldManager = $field_manager;
-    $this->entityTypeBundleInfo = $entity_type_bundle_info;
-    $this->resourceTypeRepository = $resource_type_repository;
-    $this->moduleHandler = $module_handler;
+  public function __construct(
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected EntityFieldManagerInterface $fieldManager,
+    protected EntityTypeBundleInfoInterface $entityTypeBundleInfo,
+    protected ResourceTypeRepositoryInterface $resourceTypeRepository,
+    protected ModuleHandlerInterface $moduleHandler,
+    protected AccountInterface $currentUser,
+  ) {
   }
 
   /**
@@ -252,7 +211,7 @@ class FieldResolver {
    * any aliases and/or abbreviations into a field expression that will be
    * compatible with the entity query system.
    *
-   * @link http://jsonapi.org/recommendations/#urls-reference-document
+   * @link https://jsonapi.org/recommendations/#urls-reference-document
    *
    * Example:
    *   'uid.field_first_name' -> 'uid.entity.field_first_name'.
@@ -367,7 +326,8 @@ class FieldResolver {
         // If the operator is asserting the presence or absence of a
         // relationship entirely, it does not make sense to require a property
         // specifier.
-        if ($property_specifier_needed && (!$at_least_one_entity_reference_field || !in_array($operator, ['IS NULL', 'IS NOT NULL'], TRUE))) {
+        if ($property_specifier_needed
+          && (!$at_least_one_entity_reference_field || !in_array($operator, ['IS NULL', 'IS NOT NULL'], TRUE))) {
           $possible_specifiers = array_map(function ($specifier) use ($at_least_one_entity_reference_field) {
             return $at_least_one_entity_reference_field && $specifier !== 'id' ? "meta.$specifier" : $specifier;
           }, $candidate_property_names);
@@ -415,8 +375,8 @@ class FieldResolver {
         $reference_breadcrumbs[] = static::getDataReferencePropertyName($candidate_definitions, $parts, $unresolved_path_parts);
       }
       else {
-        // If the property is not a reference property, then all
-        // remaining parts must be further property specifiers.
+        // If the property is not a reference property, then it must be the
+        // last part of the path.
         if (!static::isCandidateDefinitionReferenceProperty($parts[0], $candidate_definitions)) {
           // If a field property is specified on a field with only one property
           // defined, throw an error because in the JSON:API output, it does not
@@ -428,7 +388,25 @@ class FieldResolver {
           elseif (!in_array($parts[0], $candidate_property_names, TRUE)) {
             throw new CacheableBadRequestHttpException($cacheability, sprintf('Invalid nested filtering. The property `%s`, given in the path `%s`, does not exist. Must be one of the following property names: `%s`.', $parts[0], $external_field_name, implode('`, `', $candidate_property_names)));
           }
+          // Without this, the entity query system would follow a relationship
+          // after a field column (e.g. `uid.target_id.entity.name`) without
+          // validating the remaining parts.
+          elseif (count($parts) > 1) {
+            throw new CacheableBadRequestHttpException($cacheability, sprintf('Invalid nested filtering. The property `%s`, given in the path `%s`, is not a reference property and must be the last part of the path.', $parts[0], $external_field_name));
+          }
           return $this->constructInternalPath($reference_breadcrumbs, $parts);
+        }
+        // An explicit `entity:<type>` makes the entity query resolve the
+        // remaining parts against that type regardless of what the field
+        // references, so restrict the relatable resource types to it.
+        if (str_contains($parts[0], ':')) {
+          $target_entity_type_id = explode(':', $parts[0], 2)[1];
+          $resource_types = array_filter($resource_types, function (ResourceType $resource_type) use ($target_entity_type_id) {
+            return $resource_type->getEntityTypeId() === $target_entity_type_id;
+          });
+          if (empty($resource_types)) {
+            throw new CacheableBadRequestHttpException($cacheability, sprintf('Invalid nested filtering. The field `%s`, given in the path `%s`, does not reference the entity type specified by `%s`.', $part, $external_field_name, $parts[0]));
+          }
         }
         // The property is a reference, so add it to the breadcrumbs and
         // continue resolving fields.
@@ -750,7 +728,8 @@ class FieldResolver {
     $definitions = $this->fieldManager->getFieldDefinitions($resource_type->getEntityTypeId(), $resource_type->getBundle());
     assert(isset($definitions[$internal_field_name]), 'The field name should have already been validated.');
     $field_definition = $definitions[$internal_field_name];
-    $filter_access_results = $this->moduleHandler->invokeAll('jsonapi_entity_field_filter_access', [$field_definition, $this->currentUser]);
+    $filter_access_results = $this->moduleHandler
+      ->invokeAll('jsonapi_entity_field_filter_access', [$field_definition, $this->currentUser]);
     $filter_access_result = array_reduce($filter_access_results, function (AccessResultInterface $combined_result, AccessResultInterface $result) {
       return $combined_result->orIf($result);
     }, AccessResult::neutral());

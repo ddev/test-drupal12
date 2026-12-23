@@ -4,6 +4,7 @@ namespace Drupal\field_ui;
 
 use Drupal\Component\Serialization\Json;
 use Drupal\Component\Utility\NestedArray;
+use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Config\Entity\ConfigEntityListBuilder;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityStorageInterface;
@@ -19,28 +20,24 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class EntityDisplayModeListBuilder extends ConfigEntityListBuilder {
 
   /**
-   * All entity types.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeInterface[]
-   */
-  protected $entityTypes;
-
-  /**
    * Constructs a new EntityDisplayModeListBuilder object.
    *
    * @param \Drupal\Core\Entity\EntityTypeInterface $entity_type
    *   The entity type definition.
    * @param \Drupal\Core\Entity\EntityStorageInterface $storage
    *   The entity storage class.
-   * @param \Drupal\Core\Entity\EntityTypeInterface[] $entity_types
+   * @param \Drupal\Core\Entity\EntityTypeInterface[] $entityTypes
    *   List of all entity types.
    */
-  public function __construct(EntityTypeInterface $entity_type, EntityStorageInterface $storage, array $entity_types) {
+  public function __construct(
+    EntityTypeInterface $entity_type,
+    EntityStorageInterface $storage,
+    protected array $entityTypes,
+  ) {
     parent::__construct($entity_type, $storage);
 
     // Override the default limit (50) in order to display all view modes.
     $this->limit = FALSE;
-    $this->entityTypes = $entity_types;
   }
 
   /**
@@ -76,13 +73,13 @@ class EntityDisplayModeListBuilder extends ConfigEntityListBuilder {
   /**
    * {@inheritdoc}
    */
-  public function getOperations(EntityInterface $entity) {
+  public function getOperations(EntityInterface $entity, ?CacheableMetadata $cacheability = NULL) {
     // Make the edit form render in a dialog, like the add form.
     // The edit form also contains an option to delete the view mode, which
     // also spawns a dialog. Rather than have nested dialogs, we allow the
     // existing dialog to be replaced, so users will be shown the list again
     // if they cancel deleting the view mode.
-    $operations = parent::getOperations($entity);
+    $operations = parent::getOperations($entity, $cacheability);
     if (isset($operations['edit'])) {
       $operations['edit'] = NestedArray::mergeDeepArray([[
         'attributes' => [
@@ -149,7 +146,10 @@ class EntityDisplayModeListBuilder extends ConfigEntityListBuilder {
         'data' => [
           '#type' => 'link',
           '#url' => Url::fromRoute($short_type == 'view' ? 'entity.entity_view_mode.add_form' : 'entity.entity_form_mode.add_form', ['entity_type_id' => $entity_type]),
-          '#title' => $this->t('Add %label for @entity-type', ['@entity-type' => $this->entityTypes[$entity_type]->getLabel(), '%label' => $this->entityType->getSingularLabel()]),
+          '#title' => $this->t('Add %label for @entity-type', [
+            '@entity-type' => $this->entityTypes[$entity_type]->getLabel(),
+            '%label' => $this->entityType->getSingularLabel(),
+          ]),
           '#button_type' => 'primary',
           '#attributes' => [
             'class' => ['button', 'use-ajax', 'button--small'],

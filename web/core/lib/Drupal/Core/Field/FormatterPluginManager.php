@@ -23,13 +23,6 @@ class FormatterPluginManager extends DefaultPluginManager {
   protected $formatterOptions;
 
   /**
-   * The field type manager to define field.
-   *
-   * @var \Drupal\Core\Field\FieldTypePluginManagerInterface
-   */
-  protected $fieldTypeManager;
-
-  /**
    * Constructs a FormatterPluginManager object.
    *
    * @param \Traversable $namespaces
@@ -39,15 +32,19 @@ class FormatterPluginManager extends DefaultPluginManager {
    *   Cache backend instance to use.
    * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
    *   The module handler.
-   * @param \Drupal\Core\Field\FieldTypePluginManagerInterface $field_type_manager
+   * @param \Drupal\Core\Field\FieldTypePluginManagerInterface $fieldTypeManager
    *   The 'field type' plugin manager.
    */
-  public function __construct(\Traversable $namespaces, CacheBackendInterface $cache_backend, ModuleHandlerInterface $module_handler, FieldTypePluginManagerInterface $field_type_manager) {
+  public function __construct(
+    \Traversable $namespaces,
+    CacheBackendInterface $cache_backend,
+    ModuleHandlerInterface $module_handler,
+    protected FieldTypePluginManagerInterface $fieldTypeManager,
+  ) {
     parent::__construct('Plugin/Field/FieldFormatter', $namespaces, $module_handler, FormatterInterface::class, FieldFormatter::class, 'Drupal\Core\Field\Annotation\FieldFormatter');
 
     $this->setCacheBackend($cache_backend, 'field_formatter_types_plugins');
     $this->alterInfo('field_formatter_info');
-    $this->fieldTypeManager = $field_type_manager;
   }
 
   /**
@@ -91,7 +88,7 @@ class FormatterPluginManager extends DefaultPluginManager {
    *     - third_party_settings: (array) Settings provided by other extensions
    *       through hook_field_formatter_third_party_settings_form().
    *
-   * @return \Drupal\Core\Field\FormatterInterface|false
+   * @return \Drupal\Core\Field\FormatterInterface<\Drupal\Core\Field\FieldItemListInterface<\Drupal\Core\Field\FieldItemInterface>>|false
    *   A formatter object or FALSE when plugin is not found.
    */
   public function getInstance(array $options) {
@@ -110,7 +107,8 @@ class FormatterPluginManager extends DefaultPluginManager {
     // - the configuration does not specify a formatter class
     // - the field type is not allowed for the formatter
     // - the formatter is not applicable to the field definition.
-    $definition = $this->getDefinition($configuration['type'], FALSE);
+    // The plugin ID is NULL when the field type has no default formatter.
+    $definition = isset($plugin_id) ? $this->getDefinition($plugin_id, FALSE) : NULL;
     if (!isset($definition['class']) || !in_array($field_type, $definition['field_types']) || !$definition['class']::isApplicable($field_definition)) {
       // Grab the default widget for the field type.
       $field_type_definition = $this->fieldTypeManager->getDefinition($field_type);
@@ -148,10 +146,11 @@ class FormatterPluginManager extends DefaultPluginManager {
     // If no formatter is specified, use the default formatter.
     if (!isset($configuration['type'])) {
       $field_type = $this->fieldTypeManager->getDefinition($field_type);
-      $configuration['type'] = $field_type['default_formatter'];
+      $configuration['type'] = $field_type['default_formatter'] ?? NULL;
     }
     // Filter out unknown settings, and fill in defaults for missing settings.
-    $default_settings = $this->getDefaultSettings($configuration['type']);
+    // The type is NULL when the field type has no default formatter.
+    $default_settings = isset($configuration['type']) ? $this->getDefaultSettings($configuration['type']) : [];
     $configuration['settings'] = array_intersect_key($configuration['settings'], $default_settings) + $default_settings;
 
     return $configuration;

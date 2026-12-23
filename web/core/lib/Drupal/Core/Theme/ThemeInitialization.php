@@ -16,27 +16,6 @@ use Symfony\Component\DependencyInjection\Attribute\AutowireLocator;
 class ThemeInitialization implements ThemeInitializationInterface {
 
   /**
-   * The theme handler.
-   *
-   * @var \Drupal\Core\Extension\ThemeHandlerInterface
-   */
-  protected $themeHandler;
-
-  /**
-   * The cache backend to use for the active theme.
-   *
-   * @var \Drupal\Core\Cache\CacheBackendInterface
-   */
-  protected $cache;
-
-  /**
-   * The app root.
-   *
-   * @var string
-   */
-  protected $root;
-
-  /**
    * The extensions that might be attaching assets.
    *
    * @var array
@@ -44,40 +23,29 @@ class ThemeInitialization implements ThemeInitializationInterface {
   protected $extensions;
 
   /**
-   * The module handler.
-   *
-   * @var \Drupal\Core\Extension\ModuleHandlerInterface
-   */
-  protected $moduleHandler;
-
-  /**
    * Constructs a new ThemeInitialization object.
    *
    * @param string $root
    *   The app root.
-   * @param \Drupal\Core\Extension\ThemeHandlerInterface $theme_handler
+   * @param \Drupal\Core\Extension\ThemeHandlerInterface $themeHandler
    *   The theme handler.
    * @param \Drupal\Core\Cache\CacheBackendInterface $cache
    *   The cache backend.
-   * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler to use to load modules.
    * @param \Psr\Container\ContainerInterface $themeEngines
    *   The theme engines.
    */
   public function __construct(
     #[Autowire(param: 'app.root')]
-    $root,
-    ThemeHandlerInterface $theme_handler,
+    protected $root,
+    protected ThemeHandlerInterface $themeHandler,
     #[Autowire(service: 'cache.bootstrap')]
-    CacheBackendInterface $cache,
-    ModuleHandlerInterface $module_handler,
+    protected CacheBackendInterface $cache,
+    protected ModuleHandlerInterface $moduleHandler,
     #[AutowireLocator('theme_engine', 'engine_name')]
     private ContainerInterface $themeEngines,
   ) {
-    $this->root = $root;
-    $this->themeHandler = $theme_handler;
-    $this->cache = $cache;
-    $this->moduleHandler = $module_handler;
   }
 
   /**
@@ -142,20 +110,10 @@ class ThemeInitialization implements ThemeInitializationInterface {
    */
   public function loadActiveTheme(ActiveTheme $active_theme) {
     // Initialize the theme.
-    if ($engine = $active_theme->getEngine()) {
-      if (!$this->themeEngines->has($engine) && $active_theme->getOwner() && file_exists($this->root . '/' . $active_theme->getOwner())) {
-        @trigger_error(sprintf('Using .engine files for theme engines is deprecated in drupal:11.3.0 and is removed from drupal:12.0.0. Convert %s.engine to a service. See https://www.drupal.org/node/3547356', $engine), E_USER_DEPRECATED);
-        // Include the engine.
-        include_once $this->root . '/' . $active_theme->getOwner();
-      }
-      foreach (array_reverse($active_theme->getBaseThemeExtensions()) as $base) {
-        $base->load();
-      }
-      $active_theme->getExtension()->load();
+    foreach (array_reverse($active_theme->getBaseThemeExtensions()) as $base) {
+      $base->load();
     }
-
-    // Always include Twig as the default theme engine.
-    include_once $this->root . '/core/themes/engines/twig/twig.engine';
+    $active_theme->getExtension()->load();
   }
 
   /**
@@ -246,7 +204,6 @@ class ThemeInitialization implements ThemeInitializationInterface {
     }
 
     $values['engine'] = $theme->engine ?? NULL;
-    $values['owner'] = $theme->owner ?? NULL;
     $values['extension'] = $theme;
 
     $base_active_themes = [];

@@ -17,20 +17,14 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class VocabularyForm extends BundleEntityFormBase {
 
   /**
-   * The vocabulary storage.
-   *
-   * @var \Drupal\taxonomy\VocabularyStorageInterface
-   */
-  protected $vocabularyStorage;
-
-  /**
    * Constructs a new vocabulary form.
    *
-   * @param \Drupal\taxonomy\VocabularyStorageInterface $vocabulary_storage
+   * @param \Drupal\taxonomy\VocabularyStorageInterface $vocabularyStorage
    *   The vocabulary storage.
    */
-  public function __construct(VocabularyStorageInterface $vocabulary_storage) {
-    $this->vocabularyStorage = $vocabulary_storage;
+  public function __construct(
+    protected VocabularyStorageInterface $vocabularyStorage,
+  ) {
   }
 
   /**
@@ -149,13 +143,21 @@ class VocabularyForm extends BundleEntityFormBase {
     switch ($status) {
       case SAVED_NEW:
         $this->messenger()->addStatus($this->t('Created new vocabulary %name.', ['%name' => $vocabulary->label()]));
-        $this->logger('taxonomy')->notice('Created new vocabulary %name.', ['%name' => $vocabulary->label(), 'link' => $edit_link]);
+        $this->logger('taxonomy')
+          ->notice('Created new vocabulary %name.', [
+            '%name' => $vocabulary->label(),
+            'link' => $edit_link,
+          ]);
         $form_state->setRedirectUrl($vocabulary->toUrl('overview-form'));
         break;
 
       case SAVED_UPDATED:
         $this->messenger()->addStatus($this->t('Updated vocabulary %name.', ['%name' => $vocabulary->label()]));
-        $this->logger('taxonomy')->notice('Updated vocabulary %name.', ['%name' => $vocabulary->label(), 'link' => $edit_link]);
+        $this->logger('taxonomy')
+          ->notice('Updated vocabulary %name.', [
+            '%name' => $vocabulary->label(),
+            'link' => $edit_link,
+          ]);
         $form_state->setRedirectUrl($vocabulary->toUrl('collection'));
         break;
     }

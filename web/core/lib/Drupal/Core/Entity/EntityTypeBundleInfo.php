@@ -24,63 +24,33 @@ class EntityTypeBundleInfo implements EntityTypeBundleInfoInterface {
   protected $bundleInfo;
 
   /**
-   * The language manager.
-   *
-   * @var \Drupal\Core\Language\LanguageManagerInterface
-   */
-  protected $languageManager;
-
-  /**
-   * The module handler.
-   *
-   * @var \Drupal\Core\Extension\ModuleHandlerInterface
-   */
-  protected $moduleHandler;
-
-  /**
-   * The typed data manager.
-   *
-   * @var \Drupal\Core\TypedData\TypedDataManagerInterface
-   */
-  protected $typedDataManager;
-
-  /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
    * Constructs a new EntityTypeBundleInfo.
    *
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
-   * @param \Drupal\Core\Language\LanguageManagerInterface $language_manager
+   * @param \Drupal\Core\Language\LanguageManagerInterface $languageManager
    *   The language manager.
-   * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler.
-   * @param \Drupal\Core\TypedData\TypedDataManagerInterface $typed_data_manager
+   * @param \Drupal\Core\TypedData\TypedDataManagerInterface $typedDataManager
    *   The typed data manager.
    * @param \Drupal\Core\Cache\CacheBackendInterface $cache_backend
    *   The cache backend.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, LanguageManagerInterface $language_manager, ModuleHandlerInterface $module_handler, TypedDataManagerInterface $typed_data_manager, CacheBackendInterface $cache_backend) {
-    $this->entityTypeManager = $entity_type_manager;
-    $this->languageManager = $language_manager;
-    $this->moduleHandler = $module_handler;
-    $this->typedDataManager = $typed_data_manager;
+  public function __construct(
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected LanguageManagerInterface $languageManager,
+    protected ModuleHandlerInterface $moduleHandler,
+    protected TypedDataManagerInterface $typedDataManager,
+    CacheBackendInterface $cache_backend,
+  ) {
     $this->cacheBackend = $cache_backend;
   }
 
   /**
    * {@inheritdoc}
    */
-  public function getBundleInfo(/* string */ $entity_type_id) {
-    if (!is_string($entity_type_id)) {
-      @trigger_error('Calling ' . __CLASS__ . '::getBundleInfo() with a non-string $entity_type_id is deprecated in drupal:11.3.0 and throws an exception in drupal:12.0.0. See https://www.drupal.org/node/3557136', E_USER_DEPRECATED);
-      return [];
-    }
+  public function getBundleInfo(string $entity_type_id) {
     $bundle_info = $this->getAllBundleInfo();
     return $bundle_info[$entity_type_id] ?? [];
   }
@@ -117,7 +87,31 @@ class EntityTypeBundleInfo implements EntityTypeBundleInfoInterface {
           elseif (!isset($this->bundleInfo[$type])) {
             $this->bundleInfo[$type][$type]['label'] = $entity_type->getLabel();
           }
+
+          // Add bundle information provided by entity type plugin discovery
+          // using the Drupal\Core\Entity\Attribute\Bundle attribute.
+          $attribute_entity_type_bundle_info = $entity_type->get('entity_type_bundle_info');
+          if ($attribute_entity_type_bundle_info === NULL) {
+            continue;
+          }
+          foreach ($attribute_entity_type_bundle_info as $bundle => $info) {
+            if ($bundle_entity_type && !isset($this->bundleInfo[$type][$bundle])) {
+              // If the entity type has a bundle entity type, do not allow
+              // bundle definitions to be created by attributes.
+              continue;
+            }
+            $this->bundleInfo[$type][$bundle]['class'] = $info['class'];
+            $additional_bundle_info = array_filter([
+              'label' => $info['label'],
+              'translatable' => $info['translatable'],
+            ], fn($property) => $property !== NULL);
+            $this->bundleInfo[$type][$bundle] = $additional_bundle_info + $this->bundleInfo[$type][$bundle];
+
+            // Make sure the bundle has a label.
+            $this->bundleInfo[$type][$bundle]['label'] ??= $bundle;
+          }
         }
+
         $this->moduleHandler->alter('entity_bundle_info', $this->bundleInfo);
         $this->cacheSet("entity_bundle_info:$langcode", $this->bundleInfo, Cache::PERMANENT, [
           'entity_types',

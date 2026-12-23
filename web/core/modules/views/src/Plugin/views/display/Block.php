@@ -11,6 +11,8 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\views\Attribute\ViewsDisplay;
 use Drupal\views\Plugin\Block\ViewsBlock;
+use Drupal\views\PostSaveProcess;
+use Drupal\views\PostSaveViewInterface;
 
 /**
  * The plugin that handles a block.
@@ -30,7 +32,7 @@ use Drupal\views\Plugin\Block\ViewsBlock;
   uses_hook_block: TRUE,
   contextual_links_locations: ["block"]
 )]
-class Block extends DisplayPluginBase {
+class Block extends DisplayPluginBase implements PostSaveViewInterface {
 
   /**
    * Whether the display allows attachments.
@@ -38,20 +40,6 @@ class Block extends DisplayPluginBase {
    * @var bool
    */
   protected $usesAttachments = TRUE;
-
-  /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * The block manager.
-   *
-   * @var \Drupal\Core\Block\BlockManagerInterface
-   */
-  protected $blockManager;
 
   /**
    * Constructs a new Block instance.
@@ -62,16 +50,19 @@ class Block extends DisplayPluginBase {
    *   The plugin ID for the plugin instance.
    * @param mixed $plugin_definition
    *   The plugin implementation definition.
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
-   * @param \Drupal\Core\Block\BlockManagerInterface $block_manager
+   * @param \Drupal\Core\Block\BlockManagerInterface $blockManager
    *   The block manager.
    */
-  public function __construct(array $configuration, $plugin_id, $plugin_definition, EntityTypeManagerInterface $entity_type_manager, BlockManagerInterface $block_manager) {
+  public function __construct(
+    array $configuration,
+    $plugin_id,
+    $plugin_definition,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected BlockManagerInterface $blockManager,
+  ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
-
-    $this->entityTypeManager = $entity_type_manager;
-    $this->blockManager = $block_manager;
   }
 
   /**
@@ -382,6 +373,15 @@ class Block extends DisplayPluginBase {
     }
     if ($this->blockManager instanceof CachedDiscoveryInterface) {
       $this->blockManager->clearCachedDefinitions();
+    }
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function postSaveView(PostSaveProcess $postSaveProcess, ?DisplayPluginInterface $original_display = NULL): void {
+    if ($this->blockManager instanceof CachedDiscoveryInterface) {
+      $postSaveProcess->addDiscoveryToClear($this->blockManager);
     }
   }
 

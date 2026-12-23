@@ -24,21 +24,15 @@ class DerivativeDiscoveryDecorator implements CachedDiscoveryInterface {
   protected $derivers = [];
 
   /**
-   * The decorated plugin discovery.
-   *
-   * @var \Drupal\Component\Plugin\Discovery\DiscoveryInterface
-   */
-  protected $decorated;
-
-  /**
    * Creates a new instance.
    *
    * @param \Drupal\Component\Plugin\Discovery\DiscoveryInterface $decorated
    *   The parent object implementing DiscoveryInterface that is being
    *   decorated.
    */
-  public function __construct(DiscoveryInterface $decorated) {
-    $this->decorated = $decorated;
+  public function __construct(
+    protected DiscoveryInterface $decorated,
+  ) {
   }
 
   /**
@@ -132,7 +126,7 @@ class DerivativeDiscoveryDecorator implements CachedDiscoveryInterface {
   protected function decodePluginId($plugin_id) {
     // Try and split the passed plugin definition into a plugin and a
     // derivative id. We don't need to check for !== FALSE because a leading
-    // colon would break the derivative system and doesn't makes sense.
+    // colon would break the derivative system and doesn't make sense.
     if (strpos($plugin_id, ':')) {
       return explode(':', $plugin_id, 2);
     }

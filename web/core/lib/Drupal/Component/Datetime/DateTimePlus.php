@@ -2,8 +2,6 @@
 
 namespace Drupal\Component\Datetime;
 
-use Drupal\Component\Utility\ToStringTrait;
-
 /**
  * Wraps DateTime().
  *
@@ -37,9 +35,7 @@ use Drupal\Component\Utility\ToStringTrait;
  * @method int getTimestamp()
  * @method \DateTimeZone getTimezone()
  */
-class DateTimePlus {
-
-  use ToStringTrait;
+class DateTimePlus implements \Stringable {
 
   const FORMAT = 'Y-m-d H:i:s';
 
@@ -68,10 +64,8 @@ class DateTimePlus {
 
   /**
    * The DateTime object.
-   *
-   * @var \DateTime
    */
-  protected $dateTimeObject = NULL;
+  protected ?\DateTimeInterface $dateTimeObject = NULL;
 
   /**
    * Creates a date object from an input date object.
@@ -392,7 +386,7 @@ class DateTimePlus {
    */
   protected function prepareTimezone($timezone) {
     // If the input timezone is a valid timezone object, use it.
-    if ($timezone instanceof \DateTimezone) {
+    if ($timezone instanceof \DateTimeZone) {
       $timezone_adjusted = $timezone;
     }
 
@@ -403,7 +397,7 @@ class DateTimePlus {
 
     // Default to the system timezone when not explicitly provided.
     // If the system timezone is missing, use 'UTC'.
-    if (empty($timezone_adjusted) || !$timezone_adjusted instanceof \DateTimezone) {
+    if (empty($timezone_adjusted) || !$timezone_adjusted instanceof \DateTimeZone) {
       $system_timezone = date_default_timezone_get();
       $timezone_name = !empty($system_timezone) ? $system_timezone : 'UTC';
       $timezone_adjusted = new \DateTimeZone($timezone_name);
@@ -411,22 +405,6 @@ class DateTimePlus {
 
     // We are finally certain that we have a usable timezone.
     return $timezone_adjusted;
-  }
-
-  /**
-   * Prepares the input format value.
-   *
-   * Changes the input format before trying to use it, if necessary.
-   * Can be overridden to handle special cases.
-   *
-   * @param string $format
-   *   A PHP format string.
-   *
-   * @return string
-   *   The massaged PHP format string.
-   */
-  protected function prepareFormat($format) {
-    return $format;
   }
 
   /**
@@ -567,15 +545,21 @@ class DateTimePlus {
    * @return bool
    *   TRUE if the datetime parts contain valid values, otherwise FALSE.
    */
-  public static function checkArray($array) {
-    $valid_date = FALSE;
+  protected static function checkArray($array) {
     $valid_time = TRUE;
     // Check for a valid date using checkdate(). Only values that
     // meet that test are valid. An empty value, either a string or a 0, is not
     // a valid value.
-    if (!empty($array['year']) && !empty($array['month']) && !empty($array['day'])) {
-      $valid_date = checkdate($array['month'], $array['day'], $array['year']);
+    foreach (['year', 'month', 'day'] as $key) {
+      if (
+        empty($array[$key])
+        || filter_var($array[$key], FILTER_VALIDATE_INT) === FALSE
+      ) {
+        return FALSE;
+      }
     }
+    $valid_date = checkdate($array['month'], $array['day'], $array['year']);
+
     // Testing for valid time is reversed. Missing time is OK,
     // but incorrect values are not.
     foreach (['hour', 'minute', 'second'] as $key) {
@@ -674,6 +658,16 @@ class DateTimePlus {
    */
   public function getPhpDateTime() {
     return clone $this->dateTimeObject;
+  }
+
+  /**
+   * Returns the string representation of this object.
+   *
+   * @return string
+   *   The string representation.
+   */
+  public function __toString(): string {
+    return (string) $this->render();
   }
 
 }

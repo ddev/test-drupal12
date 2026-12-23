@@ -46,41 +46,6 @@ class ConfigImporter {
   const LOCK_NAME = 'config_importer';
 
   /**
-   * The storage comparer used to discover configuration changes.
-   *
-   * @var \Drupal\Core\Config\StorageComparerInterface
-   */
-  protected $storageComparer;
-
-  /**
-   * The event dispatcher used to notify subscribers.
-   *
-   * @var \Symfony\Contracts\EventDispatcher\EventDispatcherInterface
-   */
-  protected $eventDispatcher;
-
-  /**
-   * The configuration manager.
-   *
-   * @var \Drupal\Core\Config\ConfigManagerInterface
-   */
-  protected $configManager;
-
-  /**
-   * The used lock backend instance.
-   *
-   * @var \Drupal\Core\Lock\LockBackendInterface
-   */
-  protected $lock;
-
-  /**
-   * The typed config manager.
-   *
-   * @var \Drupal\Core\Config\TypedConfigManagerInterface
-   */
-  protected $typedConfigManager;
-
-  /**
    * List of configuration file changes processed by the import().
    *
    * @var array
@@ -107,20 +72,6 @@ class ConfigImporter {
    * @var bool
    */
   protected $validated;
-
-  /**
-   * The module handler.
-   *
-   * @var \Drupal\Core\Extension\ModuleHandlerInterface
-   */
-  protected $moduleHandler;
-
-  /**
-   * The theme handler.
-   *
-   * @var \Drupal\Core\Extension\ThemeHandlerInterface
-   */
-  protected $themeHandler;
 
   /**
    * Indicates if a system theme is in processing theme install and uninstalls.
@@ -155,66 +106,47 @@ class ConfigImporter {
   protected $totalConfigurationToProcess = 0;
 
   /**
-   * The module installer.
-   *
-   * @var \Drupal\Core\Extension\ModuleInstallerInterface
-   */
-  protected $moduleInstaller;
-
-  /**
-   * The module extension list.
-   *
-   * @var \Drupal\Core\Extension\ModuleExtensionList
-   */
-  protected $moduleExtensionList;
-
-  /**
-   * The theme extension list.
-   *
-   * @var \Drupal\Core\Extension\ThemeExtensionList
-   */
-  protected $themeExtensionList;
-
-  /**
    * Constructs a configuration import object.
    *
-   * @param \Drupal\Core\Config\StorageComparerInterface $storage_comparer
+   * @param \Drupal\Core\Config\StorageComparerInterface $storageComparer
    *   A storage comparer object used to determine configuration changes and
    *   access the source and target storage objects.
-   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $event_dispatcher
+   * @param \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $eventDispatcher
    *   The event dispatcher used to notify subscribers of config import events.
-   * @param \Drupal\Core\Config\ConfigManagerInterface $config_manager
+   * @param \Drupal\Core\Config\ConfigManagerInterface $configManager
    *   The configuration manager.
    * @param \Drupal\Core\Lock\LockBackendInterface $lock
    *   The lock backend to ensure multiple imports do not occur at the same
    *   time.
-   * @param \Drupal\Core\Config\TypedConfigManagerInterface $typed_config
+   * @param \Drupal\Core\Config\TypedConfigManagerInterface $typedConfigManager
    *   The typed configuration manager.
-   * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler.
-   * @param \Drupal\Core\Extension\ModuleInstallerInterface $module_installer
+   * @param \Drupal\Core\Extension\ModuleInstallerInterface $moduleInstaller
    *   The module installer.
-   * @param \Drupal\Core\Extension\ThemeHandlerInterface $theme_handler
+   * @param \Drupal\Core\Extension\ThemeHandlerInterface $themeHandler
    *   The theme handler.
    * @param \Drupal\Core\StringTranslation\TranslationInterface $string_translation
    *   The string translation service.
-   * @param \Drupal\Core\Extension\ModuleExtensionList $extension_list_module
+   * @param \Drupal\Core\Extension\ModuleExtensionList $moduleExtensionList
    *   The module extension list.
-   * @param \Drupal\Core\Extension\ThemeExtensionList $extension_list_theme
+   * @param \Drupal\Core\Extension\ThemeExtensionList $themeExtensionList
    *   The theme extension list.
    */
-  public function __construct(StorageComparerInterface $storage_comparer, EventDispatcherInterface $event_dispatcher, ConfigManagerInterface $config_manager, LockBackendInterface $lock, TypedConfigManagerInterface $typed_config, ModuleHandlerInterface $module_handler, ModuleInstallerInterface $module_installer, ThemeHandlerInterface $theme_handler, TranslationInterface $string_translation, ModuleExtensionList $extension_list_module, ThemeExtensionList $extension_list_theme) {
-    $this->moduleExtensionList = $extension_list_module;
-    $this->storageComparer = $storage_comparer;
-    $this->eventDispatcher = $event_dispatcher;
-    $this->configManager = $config_manager;
-    $this->lock = $lock;
-    $this->typedConfigManager = $typed_config;
-    $this->moduleHandler = $module_handler;
-    $this->moduleInstaller = $module_installer;
-    $this->themeHandler = $theme_handler;
+  public function __construct(
+    protected StorageComparerInterface $storageComparer,
+    protected EventDispatcherInterface $eventDispatcher,
+    protected ConfigManagerInterface $configManager,
+    protected LockBackendInterface $lock,
+    protected TypedConfigManagerInterface $typedConfigManager,
+    protected ModuleHandlerInterface $moduleHandler,
+    protected ModuleInstallerInterface $moduleInstaller,
+    protected ThemeHandlerInterface $themeHandler,
+    TranslationInterface $string_translation,
+    protected ModuleExtensionList $moduleExtensionList,
+    protected ThemeExtensionList $themeExtensionList,
+  ) {
     $this->stringTranslation = $string_translation;
-    $this->themeExtensionList = $extension_list_theme;
     foreach ($this->storageComparer->getAllCollectionNames() as $collection) {
       $this->processedConfiguration[$collection] = $this->storageComparer->getEmptyChangelist();
     }
@@ -413,7 +345,7 @@ class ConfigImporter {
     // @code
     // [
     //   'actions' => 0,
-    //   'ban' => 0,
+    //   'block' => 0,
     //   'options' => -2,
     //   'text' => -1,
     // ];
@@ -421,7 +353,7 @@ class ConfigImporter {
     // Will result in the following sort order:
     // 1. -2   options
     // 2. -1   text
-    // 3.  0 0 ban
+    // 3.  0 0 block
     // 4.  0 1 actions
     // @todo Move this sorting functionality to the extension system.
     array_multisort(array_values($module_list), SORT_ASC, array_keys($module_list), SORT_DESC, $module_list);
@@ -907,10 +839,7 @@ class ConfigImporter {
     \Drupal::service('config.installer')
       ->setSourceStorage($this->storageComparer->getSourceStorage());
     if ($type == 'module') {
-      $this->moduleInstaller->$op($names, FALSE);
-      // Installing a module can cause a kernel boot therefore inject all the
-      // services again.
-      $this->reInjectMe();
+      $this->callAndReInjectIfNeeded(fn () => $this->moduleInstaller->$op($names, FALSE));
       // During a module install or uninstall the container is rebuilt and the
       // module handler is called. This causes the container's instance of the
       // module handler not to have loaded all the enabled modules.
@@ -926,7 +855,7 @@ class ConfigImporter {
         $this->configManager->getConfigFactory()->reset('system.theme');
         $this->processedSystemTheme = TRUE;
       }
-      \Drupal::service('theme_installer')->$op($names);
+      $this->callAndReInjectIfNeeded(fn () => \Drupal::service('theme_installer')->$op($names));
     }
     $this->setProcessedExtension($type, $op, $names);
   }
@@ -1032,14 +961,20 @@ class ConfigImporter {
     if ($old_data = $this->storageComparer->getTargetStorage($collection)->read($name)) {
       $config->initWithData($old_data);
     }
-    if ($op == 'delete') {
-      $config->delete();
-    }
-    else {
-      $data = $this->storageComparer->getSourceStorage($collection)->read($name);
-      $config->setData($data ?: []);
-      $config->save();
-    }
+
+    // Ensure the new services are used if config change causes a container
+    // rebuild.
+    $this->callAndReInjectIfNeeded(function () use ($config, $op, $collection, $name) {
+      if ($op == 'delete') {
+        $config->delete();
+      }
+      else {
+        $data = $this->storageComparer->getSourceStorage($collection)
+          ->read($name);
+        $config->setData($data ?: []);
+        $config->save();
+      }
+    });
     $this->setProcessedConfiguration($collection, $op, $name);
   }
 
@@ -1155,22 +1090,33 @@ class ConfigImporter {
   }
 
   /**
-   * Gets all the service dependencies from \Drupal.
+   * Executes a callable and re-injects services if the container was rebuilt.
    *
-   * Since the ConfigImporter handles module installation the kernel and the
-   * container can be rebuilt and altered during processing. It is necessary to
-   * keep the services used by the importer in sync.
+   * Operations like module and theme installs can trigger a container rebuild.
+   * This method detects when that happens and automatically refreshes the
+   * services used by this importer.
+   *
+   * @param callable $callable
+   *   The callable to execute.
    */
-  protected function reInjectMe() {
-    // When rebuilding the container,
-    // \Drupal\Core\DrupalKernel::initializeContainer() saves the hashes of the
-    // old container and passes them to the new one. So __sleep() will
-    // recognize the old services and then __wakeup() will restore them from
-    // the new container.
-    $this->__sleep();
-    $this->__wakeup();
-    $this->storageComparer->__sleep();
-    $this->storageComparer->__wakeup();
+  protected function callAndReInjectIfNeeded(callable $callable): void {
+    $container = \Drupal::getContainer();
+    try {
+      $callable();
+    }
+    finally {
+      if ($container !== \Drupal::getContainer()) {
+        // When rebuilding the container,
+        // \Drupal\Core\DrupalKernel::initializeContainer() saves the hashes of
+        // the old container and passes them to the new one. So __sleep() will
+        // recognize the old services and then __wakeup() will restore them from
+        // the new container.
+        $this->__sleep();
+        $this->__wakeup();
+        $this->storageComparer->__sleep();
+        $this->storageComparer->__wakeup();
+      }
+    }
   }
 
 }

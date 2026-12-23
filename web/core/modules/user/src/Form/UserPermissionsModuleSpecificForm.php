@@ -5,12 +5,24 @@ namespace Drupal\user\Form;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Access\AccessResultInterface;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Routing\Attribute\Route;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 
 /**
  * Provides the user permissions administration form for one or more module(s).
  *
  * @internal
  */
+#[Route(
+  path: '/admin/people/permissions/module/{modules}',
+  name: 'user.admin_permissions.module',
+  title: new TranslatableMarkup('Module Permissions'),
+  requirements: [
+    '_permission' => 'administer permissions',
+    'modules' => '[a-z][a-z0-9_,]*',
+    '_custom_access' => self::class . '::access',
+  ],
+)]
 class UserPermissionsModuleSpecificForm extends UserPermissionsForm {
 
   /**

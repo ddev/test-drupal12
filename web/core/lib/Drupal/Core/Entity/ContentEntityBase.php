@@ -2,7 +2,6 @@
 
 namespace Drupal\Core\Entity;
 
-use Drupal\Component\Render\FormattableMarkup;
 use Drupal\Core\Entity\Plugin\DataType\EntityReference;
 use Drupal\Core\Field\BaseFieldDefinition;
 use Drupal\Core\Language\Language;
@@ -852,7 +851,7 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
           // Update the default internal language cache.
           $this->setDefaultLangcode();
           if (isset($this->translations[$this->defaultLangcode])) {
-            $message = new FormattableMarkup('A translation already exists for the specified language (@langcode).', ['@langcode' => $this->defaultLangcode]);
+            $message = sprintf('A translation already exists for the specified language (%s).', $this->defaultLangcode);
             throw new \InvalidArgumentException($message);
           }
           $this->updateFieldLangcodes($this->defaultLangcode);
@@ -863,7 +862,7 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
           $items = $this->get($this->langcodeKey);
           if ($items->value != $this->activeLangcode) {
             $items->setValue($this->activeLangcode, FALSE);
-            $message = new FormattableMarkup('The translation language cannot be changed (@langcode).', ['@langcode' => $this->activeLangcode]);
+            $message = sprintf('The translation language cannot be changed (%s).', $this->activeLangcode);
             throw new \LogicException($message);
           }
         }
@@ -874,7 +873,7 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
         //   read-only. See https://www.drupal.org/node/2443991.
         if (isset($this->values[$this->defaultLangcodeKey]) && $this->get($this->defaultLangcodeKey)->value != $this->isDefaultTranslation()) {
           $this->get($this->defaultLangcodeKey)->setValue($this->isDefaultTranslation(), FALSE);
-          $message = new FormattableMarkup('The default translation flag cannot be changed (@langcode).', ['@langcode' => $this->activeLangcode]);
+          $message = sprintf('The default translation flag cannot be changed (%s).', $this->activeLangcode);
           throw new \LogicException($message);
         }
         break;
@@ -1105,11 +1104,6 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
       $return = $this->getTranslatedField($name, $this->activeLangcode);
       return $return;
     }
-    if ($name === 'original') {
-      // A variable is required that this technically is a return-by-reference.
-      $original = parent::__get('original');
-      return $original;
-    }
     // Else directly read/write plain values. That way, non-field entity
     // properties can always be accessed directly.
     if (!isset($this->values[$name])) {
@@ -1148,9 +1142,6 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
     elseif ($name == 'translations') {
       $this->translations = $value;
     }
-    elseif ($name == 'original') {
-      parent::__set('original', $value);
-    }
     // Directly write non-field values.
     else {
       $this->values[$name] = $value;
@@ -1161,9 +1152,6 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
    * Implements the magic method for isset().
    */
   public function __isset($name) {
-    if ($name == 'original') {
-      return parent::__isset('original');
-    }
     // "Official" Field API fields are always set. For non-field properties,
     // check the internal values.
     return $this->hasField($name) ? TRUE : isset($this->values[$name]);
@@ -1173,9 +1161,6 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
    * Implements the magic method for unset().
    */
   public function __unset($name) {
-    if ($name == 'original') {
-      parent::__unset('original');
-    }
     // Unsetting a field means emptying it.
     if ($this->hasField($name)) {
       $this->get($name)->setValue([]);
@@ -1279,10 +1264,13 @@ abstract class ContentEntityBase extends EntityBase implements \IteratorAggregat
     // Ensure that the following properties are actually cloned by
     // overwriting the original references with ones pointing to copies of
     // them: enforceIsNew, newRevision, loadedRevisionId, fields, entityKeys,
-    // translatableEntityKeys, values, isDefaultRevision and
-    // enforceRevisionTranslationAffected.
+    // translatableEntityKeys, values, isDefaultRevision,
+    // enforceRevisionTranslationAffected and originalEntity.
     $enforce_is_new = $this->enforceIsNew;
     $this->enforceIsNew = &$enforce_is_new;
+
+    $originalEntity = $this->originalEntity;
+    $this->originalEntity = &$originalEntity;
 
     $new_revision = $this->newRevision;
     $this->newRevision = &$new_revision;

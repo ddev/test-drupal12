@@ -6,6 +6,7 @@ use Drupal\Core\Form\FormStateInterface;
 use Drupal\views\Plugin\views\wizard\WizardPluginBase;
 use Drupal\views\Plugin\views\wizard\WizardException;
 use Drupal\views\Plugin\ViewsPluginManager;
+use Drupal\views\ViewsFormAjaxHelperTrait;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
 
@@ -16,12 +17,7 @@ use Drupal\Core\Extension\ModuleHandlerInterface;
  */
 class ViewAddForm extends ViewFormBase {
 
-  /**
-   * The wizard plugin manager.
-   *
-   * @var \Drupal\views\Plugin\ViewsPluginManager
-   */
-  protected $wizardManager;
+  use ViewsFormAjaxHelperTrait;
 
   /**
    * The module handler service.
@@ -33,13 +29,15 @@ class ViewAddForm extends ViewFormBase {
   /**
    * Constructs a new ViewAddForm object.
    *
-   * @param \Drupal\views\Plugin\ViewsPluginManager $wizard_manager
+   * @param \Drupal\views\Plugin\ViewsPluginManager $wizardManager
    *   The wizard plugin manager.
    * @param \Drupal\Core\Extension\ModuleHandlerInterface $module_handler
    *   The module handler service.
    */
-  public function __construct(ViewsPluginManager $wizard_manager, ModuleHandlerInterface $module_handler) {
-    $this->wizardManager = $wizard_manager;
+  public function __construct(
+    protected ViewsPluginManager $wizardManager,
+    ModuleHandlerInterface $module_handler,
+  ) {
     $this->moduleHandler = $module_handler;
   }
 
@@ -142,7 +140,7 @@ class ViewAddForm extends ViewFormBase {
     $show_form['wizard_key']['#default_value'] = WizardPluginBase::getSelected($form_state, ['show', 'wizard_key'], $default_value, $show_form['wizard_key']);
     // Changing this dropdown updates the entire content of $form['displays']
     // via AJAX.
-    views_ui_add_ajax_trigger($show_form, 'wizard_key', ['displays']);
+    $this->addAjaxTrigger($show_form, 'wizard_key', ['displays']);
 
     // Build the rest of the form based on the currently selected wizard plugin.
     $wizard_key = $show_form['wizard_key']['#default_value'];

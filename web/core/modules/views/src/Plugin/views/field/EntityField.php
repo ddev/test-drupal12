@@ -30,6 +30,7 @@ use Drupal\views\Plugin\views\display\DisplayPluginBase;
 use Drupal\views\Plugin\DependentWithRemovalPluginInterface;
 use Drupal\views\ResultRow;
 use Drupal\views\ViewExecutable;
+use Drupal\views\ViewsFormHelperTrait;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
@@ -42,6 +43,7 @@ class EntityField extends FieldPluginBase implements CacheableDependencyInterfac
 
   use FieldAPIHandlerTrait;
   use PluginDependencyTrait;
+  use ViewsFormHelperTrait;
 
   /**
    * An array to store field renderable arrays for use by renderItems().
@@ -81,34 +83,6 @@ class EntityField extends FieldPluginBase implements CacheableDependencyInterfac
   protected $formatterOptions;
 
   /**
-   * The entity type manager.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
-   */
-  protected $entityTypeManager;
-
-  /**
-   * The entity repository service.
-   *
-   * @var \Drupal\Core\Entity\EntityRepositoryInterface
-   */
-  protected $entityRepository;
-
-  /**
-   * The field formatter plugin manager.
-   *
-   * @var \Drupal\Core\Field\FormatterPluginManager
-   */
-  protected $formatterPluginManager;
-
-  /**
-   * The language manager.
-   *
-   * @var \Drupal\Core\Language\LanguageManagerInterface
-   */
-  protected $languageManager;
-
-  /**
    * The renderer.
    *
    * @var \Drupal\Core\Render\RendererInterface
@@ -116,25 +90,11 @@ class EntityField extends FieldPluginBase implements CacheableDependencyInterfac
   protected $renderer;
 
   /**
-   * The field type plugin manager.
-   *
-   * @var \Drupal\Core\Field\FieldTypePluginManagerInterface
-   */
-  protected $fieldTypePluginManager;
-
-  /**
    * Static cache for ::getEntityFieldRenderer().
    *
    * @var \Drupal\views\Entity\Render\EntityFieldRenderer
    */
   protected $entityFieldRenderer;
-
-  /**
-   * The entity type bundle info service.
-   *
-   * @var \Drupal\Core\Entity\EntityTypeBundleInfoInterface
-   */
-  protected $entityTypeBundleInfo;
 
   /**
    * The fields that we are actually grouping on.
@@ -151,47 +111,40 @@ class EntityField extends FieldPluginBase implements CacheableDependencyInterfac
    *   The plugin ID for the plugin instance.
    * @param mixed $plugin_definition
    *   The plugin implementation definition.
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
-   * @param \Drupal\Core\Field\FormatterPluginManager $formatter_plugin_manager
+   * @param \Drupal\Core\Field\FormatterPluginManager $formatterPluginManager
    *   The field formatter plugin manager.
-   * @param \Drupal\Core\Field\FieldTypePluginManagerInterface $field_type_plugin_manager
+   * @param \Drupal\Core\Field\FieldTypePluginManagerInterface $fieldTypePluginManager
    *   The field plugin type manager.
-   * @param \Drupal\Core\Language\LanguageManagerInterface $language_manager
+   * @param \Drupal\Core\Language\LanguageManagerInterface $languageManager
    *   The language manager.
    * @param \Drupal\Core\Render\RendererInterface $renderer
    *   The renderer.
-   * @param \Drupal\Core\Entity\EntityRepositoryInterface $entity_repository
+   * @param \Drupal\Core\Entity\EntityRepositoryInterface $entityRepository
    *   The entity repository.
    * @param \Drupal\Core\Entity\EntityFieldManagerInterface $entity_field_manager
    *   The entity field manager.
-   * @param \Drupal\Core\Entity\EntityTypeBundleInfoInterface $entity_type_bundle_info
+   * @param \Drupal\Core\Entity\EntityTypeBundleInfoInterface $entityTypeBundleInfo
    *   The entity type bundle info service.
    */
   public function __construct(
     array $configuration,
     $plugin_id,
     $plugin_definition,
-    EntityTypeManagerInterface $entity_type_manager,
+    protected EntityTypeManagerInterface $entityTypeManager,
     #[Autowire(service: 'plugin.manager.field.formatter')]
-    FormatterPluginManager $formatter_plugin_manager,
-    FieldTypePluginManagerInterface $field_type_plugin_manager,
-    LanguageManagerInterface $language_manager,
+    protected FormatterPluginManager $formatterPluginManager,
+    protected FieldTypePluginManagerInterface $fieldTypePluginManager,
+    protected LanguageManagerInterface $languageManager,
     RendererInterface $renderer,
-    EntityRepositoryInterface $entity_repository,
+    protected EntityRepositoryInterface $entityRepository,
     EntityFieldManagerInterface $entity_field_manager,
-    EntityTypeBundleInfoInterface $entity_type_bundle_info,
+    protected EntityTypeBundleInfoInterface $entityTypeBundleInfo,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
-
-    $this->entityTypeManager = $entity_type_manager;
-    $this->formatterPluginManager = $formatter_plugin_manager;
-    $this->fieldTypePluginManager = $field_type_plugin_manager;
-    $this->languageManager = $language_manager;
     $this->renderer = $renderer;
-    $this->entityRepository = $entity_repository;
     $this->entityFieldManager = $entity_field_manager;
-    $this->entityTypeBundleInfo = $entity_type_bundle_info;
 
     // @todo Unify 'entity field'/'field_name' instead of converting back and
     //   forth. https://www.drupal.org/node/2410779
@@ -506,7 +459,7 @@ class EntityField extends FieldPluginBase implements CacheableDependencyInterfac
       '#options' => $formatters,
       '#default_value' => $this->options['type'],
       '#ajax' => [
-        'url' => views_ui_build_form_url($form_state),
+        'url' => $this->buildFormUrl($form_state),
       ],
       '#submit' => [[$this, 'submitTemporaryForm']],
       '#executes_submit_callback' => TRUE,
@@ -1024,7 +977,7 @@ class EntityField extends FieldPluginBase implements CacheableDependencyInterfac
   /**
    * Returns the field formatter instance.
    *
-   * @return \Drupal\Core\Field\FormatterInterface|null
+   * @return \Drupal\Core\Field\FormatterInterface<\Drupal\Core\Field\FieldItemListInterface<\Drupal\Core\Field\FieldItemInterface>>|null
    *   The field formatter instance.
    */
   protected function getFormatterInstance($format = NULL) {

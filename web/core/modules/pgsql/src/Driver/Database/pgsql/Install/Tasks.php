@@ -7,7 +7,7 @@ use Drupal\Core\Database\Install\Tasks as InstallTasks;
 use Drupal\Core\Database\DatabaseNotFoundException;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 
-// cspell:ignore proname trgm
+// cspell:ignore proname
 
 /**
  * Specifies installation tasks for PostgreSQL databases.
@@ -21,9 +21,9 @@ class Tasks extends InstallTasks {
    *
    * The contrib extension pg_trgm is supposed to be installed.
    *
-   * @see https://www.postgresql.org/docs/16/pgtrgm.html
+   * @see https://www.postgresql.org/docs/18/pgtrgm.html
    */
-  const PGSQL_MINIMUM_VERSION = '16';
+  const PGSQL_MINIMUM_VERSION = '18';
 
   /**
    * {@inheritdoc}

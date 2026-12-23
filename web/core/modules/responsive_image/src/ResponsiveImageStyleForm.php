@@ -6,6 +6,7 @@ use Drupal\Core\Url;
 use Drupal\breakpoint\BreakpointManagerInterface;
 use Drupal\Core\Entity\EntityForm;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\image\ImageDerivativeUtilities;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -14,13 +15,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * @internal
  */
 class ResponsiveImageStyleForm extends EntityForm {
-
-  /**
-   * The breakpoint manager.
-   *
-   * @var \Drupal\breakpoint\BreakpointManagerInterface
-   */
-  protected $breakpointManager;
 
   /**
    * {@inheritdoc}
@@ -34,11 +28,12 @@ class ResponsiveImageStyleForm extends EntityForm {
   /**
    * Constructs the responsive image style form.
    *
-   * @param \Drupal\breakpoint\BreakpointManagerInterface $breakpoint_manager
+   * @param \Drupal\breakpoint\BreakpointManagerInterface $breakpointManager
    *   The breakpoint manager.
    */
-  public function __construct(BreakpointManagerInterface $breakpoint_manager) {
-    $this->breakpointManager = $breakpoint_manager;
+  public function __construct(
+    protected BreakpointManagerInterface $breakpointManager,
+  ) {
   }
 
   /**
@@ -81,7 +76,7 @@ class ResponsiveImageStyleForm extends EntityForm {
       '#disabled' => (bool) $responsive_image_style->id() && $this->operation != 'duplicate',
     ];
 
-    $image_styles = image_style_options(TRUE);
+    $image_styles = \Drupal::service(ImageDerivativeUtilities::class)->styleOptions(TRUE);
     $image_styles[ResponsiveImageStyleInterface::ORIGINAL_IMAGE] = $this->t('- None (original image) -');
     $image_styles[ResponsiveImageStyleInterface::EMPTY_IMAGE] = $this->t('- empty image -');
 

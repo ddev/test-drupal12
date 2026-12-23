@@ -11,40 +11,20 @@ use Drupal\Core\Extension\ThemeSettingsProvider;
 class BareHtmlPageRenderer implements BareHtmlPageRendererInterface {
 
   /**
-   * The renderer service.
-   *
-   * @var \Drupal\Core\Render\Renderer
-   */
-  protected $renderer;
-
-  /**
-   * The HTML response attachments processor service.
-   *
-   * @var \Drupal\Core\Render\AttachmentsResponseProcessorInterface
-   */
-  protected $htmlResponseAttachmentsProcessor;
-
-  /**
    * Constructs a new BareHtmlPageRenderer.
    *
    * @param \Drupal\Core\Render\RendererInterface $renderer
    *   The renderer service.
-   * @param \Drupal\Core\Render\AttachmentsResponseProcessorInterface $html_response_attachments_processor
+   * @param \Drupal\Core\Render\AttachmentsResponseProcessorInterface $htmlResponseAttachmentsProcessor
    *   The HTML response attachments processor service.
-   * @param \Drupal\Core\Extension\ThemeSettingsProvider|null $themeSettingsProvider
+   * @param \Drupal\Core\Extension\ThemeSettingsProvider $themeSettingsProvider
    *   The theme settings provider service.
    */
   public function __construct(
-    RendererInterface $renderer,
-    AttachmentsResponseProcessorInterface $html_response_attachments_processor,
-    protected ?ThemeSettingsProvider $themeSettingsProvider,
+    protected RendererInterface $renderer,
+    protected AttachmentsResponseProcessorInterface $htmlResponseAttachmentsProcessor,
+    protected ThemeSettingsProvider $themeSettingsProvider,
   ) {
-    $this->renderer = $renderer;
-    $this->htmlResponseAttachmentsProcessor = $html_response_attachments_processor;
-    if ($themeSettingsProvider === NULL) {
-      @trigger_error('Calling ' . __CLASS__ . ' constructor without the $themeSettingsProvider argument is deprecated in drupal:11.3.0 and it will be required in drupal:12.0.0. See https://www.drupal.org/node/3035289', E_USER_DEPRECATED);
-      $this->themeSettingsProvider = \Drupal::service(ThemeSettingsProvider::class);
-    }
   }
 
   /**

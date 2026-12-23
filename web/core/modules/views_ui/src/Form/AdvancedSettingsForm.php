@@ -4,6 +4,8 @@ namespace Drupal\views_ui\Form;
 
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Routing\Attribute\Route;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\views\Views;
 
 /**
@@ -11,6 +13,14 @@ use Drupal\views\Views;
  *
  * @internal
  */
+#[Route(
+  path: '/admin/structure/views/settings/advanced',
+  name: 'views_ui.settings_advanced',
+  title: new TranslatableMarkup('Advanced Views settings'),
+  requirements: [
+    '_permission' => 'administer views',
+  ],
+)]
 class AdvancedSettingsForm extends ConfigFormBase {
 
   /**
@@ -94,7 +104,7 @@ class AdvancedSettingsForm extends ConfigFormBase {
    * Submission handler to clear the Views cache.
    */
   public function cacheSubmit() {
-    views_invalidate_cache();
+    Views::invalidateCache();
     $this->messenger()->addStatus($this->t('The cache has been cleared.'));
   }
 

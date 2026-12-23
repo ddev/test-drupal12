@@ -13,6 +13,7 @@ namespace Symfony\Component\Validator\Mapping\Loader;
 
 use Symfony\Component\Config\Util\XmlUtils;
 use Symfony\Component\Validator\Constraint;
+use Symfony\Component\Validator\Constraints\GroupSequence;
 use Symfony\Component\Validator\Exception\MappingException;
 use Symfony\Component\Validator\Mapping\ClassMetadata;
 
@@ -79,13 +80,7 @@ class XmlFileLoader extends FileLoader
 
         foreach ($nodes as $node) {
             if (\count($node) > 0) {
-                if (\count($node->value) > 0) {
-                    trigger_deprecation('symfony/validator', '7.4', 'Using the "value" XML element to configure an option for the "%s" is deprecated. Use the "option" element instead.', (string) $node['name']);
-
-                    $options = [
-                        'value' => $this->parseValues($node->value),
-                    ];
-                } elseif (\count($node->constraint) > 0) {
+                if (\count($node->constraint) > 0) {
                     $options = $this->parseConstraints($node->constraint);
                 } elseif (\count($node->option) > 0) {
                     $options = $this->parseOptions($node->option);
@@ -102,7 +97,7 @@ class XmlFileLoader extends FileLoader
                 $options['groups'] = (array) $options['groups'];
             }
 
-            $constraints[] = $this->newConstraint((string) $node['name'], $options, true);
+            $constraints[] = $this->newConstraint((string) $node['name'], $options);
         }
 
         return $constraints;
@@ -215,7 +210,10 @@ class XmlFileLoader extends FileLoader
 
         foreach ($classDescription->{'group-sequence'} as $groupSequence) {
             if (\count($groupSequence->value) > 0) {
-                $metadata->setGroupSequence($this->parseValues($groupSequence[0]->value));
+                $groups = $this->parseValues($groupSequence[0]->value);
+                $cascadeCurrentGroup = XmlUtils::phpize($groupSequence['cascade-current-group'] ?? 'false');
+
+                $metadata->setGroupSequence($cascadeCurrentGroup ? new GroupSequence($groups, true) : $groups);
             }
         }
 

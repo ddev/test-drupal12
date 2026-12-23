@@ -10,10 +10,16 @@ use Drupal\Core\Field\FieldItemListInterface;
 
 /**
  * Plugin implementation of the 'text_textarea_with_summary' widget.
+ *
+ * @deprecated in drupal:11.5.0 and is removed from drupal:13.0.0. Use
+ * \Drupal\text_with_summary\Plugin\Field\FieldWidget\TextareaWithSummaryWidget
+ * instead.
+ *
+ * @see https://www.drupal.org/node/3568381
  */
 #[FieldWidget(
   id: 'text_textarea_with_summary',
-  label: new TranslatableMarkup('Text area with a summary'),
+  label: new TranslatableMarkup('Text area with a summary (deprecated)'),
   field_types: ['text_with_summary'],
 )]
 class TextareaWithSummaryWidget extends TextareaWidget {
@@ -81,16 +87,11 @@ class TextareaWithSummaryWidget extends TextareaWidget {
       '#rows' => $this->getSetting('summary_rows'),
       '#description' => !$required ? $this->t('Leave blank to use trimmed value of full text as the summary.') : '',
       '#attributes' => ['class' => ['text-summary']],
-      '#prefix' => '<div class="js-text-summary-wrapper text-summary-wrapper">',
+      '#prefix' => '<div class="text-summary-wrapper">',
       '#suffix' => '</div>',
       '#weight' => -10,
       '#required' => $required,
     ];
-
-    if (!$this->getSetting('show_summary') && !$required) {
-      $element['summary']['#attributes']['class'][] = 'js-text-summary';
-      $element['summary']['#attached']['library'][] = 'text/drupal.text';
-    }
 
     return $element;
   }

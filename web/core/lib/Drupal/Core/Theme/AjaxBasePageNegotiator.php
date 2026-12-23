@@ -14,58 +14,36 @@ use Symfony\Component\HttpFoundation\RequestStack;
  * almost always desired for an Ajax response to be rendered using the same
  * theme as the base page, because most themes are built with the assumption
  * that they control the entire page, so if the CSS for two themes are both
- * loaded for a given page, they may conflict with each other. For example,
- * Olivero is Drupal's default theme, and Claro is Drupal's default
- * administration theme. Depending on whether the "Use the administration theme
- * when editing or creating content" checkbox is checked, the node edit form may
- * be displayed in either theme, but the Ajax response to the Field module's
- * "Add another item" button should be rendered using the same theme as the rest
- * of the page.
+ * loaded for a given page, they may conflict with each other. Depending on
+ * whether the "Use the administration theme when editing or creating content"
+ * checkbox is checked, the node edit form may be displayed in either theme, but
+ * the Ajax response to the Field module's "Add another item" button should be
+ * rendered using the same theme as the rest of the page.
  */
 class AjaxBasePageNegotiator implements ThemeNegotiatorInterface {
 
   /**
-   * The CSRF token generator.
-   *
-   * @var \Drupal\Core\Access\CsrfTokenGenerator
-   */
-  protected $csrfGenerator;
-
-  /**
-   * The config factory.
-   *
-   * @var \Drupal\Core\Config\ConfigFactoryInterface
-   */
-  protected $configFactory;
-
-  /**
-   * The request stack.
-   *
-   * @var \Symfony\Component\HttpFoundation\RequestStack
-   */
-  protected $requestStack;
-
-  /**
    * Constructs a new AjaxBasePageNegotiator.
    *
-   * @param \Drupal\Core\Access\CsrfTokenGenerator $token_generator
+   * @param \Drupal\Core\Access\CsrfTokenGenerator $csrfGenerator
    *   The CSRF token generator.
-   * @param \Drupal\Core\Config\ConfigFactoryInterface $config_factory
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   The config factory.
-   * @param \Symfony\Component\HttpFoundation\RequestStack $request_stack
+   * @param \Symfony\Component\HttpFoundation\RequestStack $requestStack
    *   The request stack used to retrieve the current request.
    */
-  public function __construct(CsrfTokenGenerator $token_generator, ConfigFactoryInterface $config_factory, RequestStack $request_stack) {
-    $this->csrfGenerator = $token_generator;
-    $this->configFactory = $config_factory;
-    $this->requestStack = $request_stack;
+  public function __construct(
+    protected CsrfTokenGenerator $csrfGenerator,
+    protected ConfigFactoryInterface $configFactory,
+    protected RequestStack $requestStack,
+  ) {
   }
 
   /**
    * {@inheritdoc}
    */
   public function applies(RouteMatchInterface $route_match) {
-    $ajax_page_state = $this->requestStack->getCurrentRequest()->get('ajax_page_state');
+    $ajax_page_state = $this->requestStack->getCurrentRequest()->attributes->get('ajax_page_state');
     return !empty($ajax_page_state['theme']) && isset($ajax_page_state['theme_token']);
   }
 
@@ -73,7 +51,7 @@ class AjaxBasePageNegotiator implements ThemeNegotiatorInterface {
    * {@inheritdoc}
    */
   public function determineActiveTheme(RouteMatchInterface $route_match) {
-    $ajax_page_state = $this->requestStack->getCurrentRequest()->get('ajax_page_state');
+    $ajax_page_state = $this->requestStack->getCurrentRequest()->attributes->get('ajax_page_state');
     $theme = $ajax_page_state['theme'];
     $token = $ajax_page_state['theme_token'];
 

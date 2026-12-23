@@ -22,25 +22,16 @@ use Drupal\Core\Validation\Plugin\Validation\Constraint\FullyValidatableConstrai
 class TypedConfigManager extends TypedDataManager implements TypedConfigManagerInterface {
 
   /**
-   * A storage instance for reading configuration data.
-   *
-   * @var \Drupal\Core\Config\StorageInterface
-   */
-  protected $configStorage;
-
-  /**
-   * A storage instance for reading configuration schema data.
-   *
-   * @var \Drupal\Core\Config\StorageInterface
-   */
-  protected $schemaStorage;
-
-  /**
    * The array of plugin definitions, keyed by plugin id.
    *
    * @var array
    */
   protected $definitions;
+
+  /**
+   * The array of base definitions, keyed by type.
+   */
+  protected array $baseDefinitions = [];
 
   /**
    * Creates a new typed configuration manager.
@@ -56,9 +47,13 @@ class TypedConfigManager extends TypedDataManager implements TypedConfigManagerI
    * @param \Drupal\Core\DependencyInjection\ClassResolverInterface $class_resolver
    *   (optional) The class resolver.
    */
-  public function __construct(StorageInterface $configStorage, StorageInterface $schemaStorage, CacheBackendInterface $cache, ModuleHandlerInterface $module_handler, ?ClassResolverInterface $class_resolver = NULL) {
-    $this->configStorage = $configStorage;
-    $this->schemaStorage = $schemaStorage;
+  public function __construct(
+    protected StorageInterface $configStorage,
+    protected StorageInterface $schemaStorage,
+    CacheBackendInterface $cache,
+    ModuleHandlerInterface $module_handler,
+    ?ClassResolverInterface $class_resolver = NULL,
+  ) {
     $this->setCacheBackend($cache, 'typed_config_definitions');
     $this->alterInfo('config_schema_info');
     $this->moduleHandler = $module_handler;
@@ -191,7 +186,7 @@ class TypedConfigManager extends TypedDataManager implements TypedConfigManagerI
    * @param \Drupal\Core\TypedData\TraversableTypedDataInterface $object
    *   A config schema object to get the static type root for.
    *
-   * @return \Drupal\Core\TypedData\TraversableTypedDataInterface
+   * @return \Drupal\Core\TypedData\TraversableTypedDataInterface<int|string, \Drupal\Core\TypedData\TypedDataInterface>
    *   The ancestral config schema object at which the static type root lies:
    *   either the first ancestor with a dynamic type (for example:
    *   `block.block.*:settings`, which has the `block.settings.[%parent.plugin]`
@@ -278,7 +273,10 @@ class TypedConfigManager extends TypedDataManager implements TypedConfigManagerI
     $definition = $definitions[$type];
     // Check whether this type is an extension of another one and compile it.
     if (isset($definition['type'])) {
-      $merge = $this->getDefinition($definition['type'], $exception_on_invalid);
+      if (!isset($this->baseDefinitions[$definition['type']])) {
+        $this->baseDefinitions[$definition['type']] = $this->getDefinition($definition['type'], $exception_on_invalid);
+      }
+      $merge = $this->baseDefinitions[$definition['type']];
       // Preserve integer keys on merge, so sequence item types can override
       // parent settings as opposed to adding unused second, third, etc. items.
       $definition = NestedArray::mergeDeepArray([$merge, $definition], TRUE);
@@ -298,7 +296,9 @@ class TypedConfigManager extends TypedDataManager implements TypedConfigManagerI
       }
       // Unset type so we try the merge only once per type.
       unset($definition['type']);
-      $this->definitions[$type] = $definition;
+      if (!empty($replacements)) {
+        $this->definitions[$type] = $definition;
+      }
     }
     // Add type and default definition class.
     $definition += [
@@ -321,6 +321,7 @@ class TypedConfigManager extends TypedDataManager implements TypedConfigManagerI
    */
   public function clearCachedDefinitions() {
     $this->schemaStorage->reset();
+    $this->baseDefinitions = [];
     parent::clearCachedDefinitions();
   }
 

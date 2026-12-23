@@ -59,22 +59,6 @@ class Url implements TrustedCallbackInterface {
   protected $routeName;
 
   /**
-   * The route parameters.
-   *
-   * @var array
-   */
-  protected $routeParameters = [];
-
-  /**
-   * The URL options.
-   *
-   * See \Drupal\Core\Url::fromUri() for details on the options.
-   *
-   * @var array
-   */
-  protected $options = [];
-
-  /**
    * Indicates whether this object contains an external URL.
    *
    * @var bool
@@ -113,7 +97,7 @@ class Url implements TrustedCallbackInterface {
    *
    * @param string $route_name
    *   The name of the route.
-   * @param array $route_parameters
+   * @param array $routeParameters
    *   (optional) An associative array of parameter names and values.
    * @param array $options
    *   See \Drupal\Core\Url::fromUri() for details.
@@ -124,10 +108,12 @@ class Url implements TrustedCallbackInterface {
    * @todo Update this documentation for non-routed URIs in
    *   https://www.drupal.org/node/2346787
    */
-  public function __construct($route_name, $route_parameters = [], $options = []) {
+  public function __construct(
+    $route_name,
+    protected $routeParameters = [],
+    protected $options = [],
+  ) {
     $this->routeName = $route_name;
-    $this->routeParameters = $route_parameters;
-    $this->options = $options;
   }
 
   /**
@@ -404,7 +390,7 @@ class Url implements TrustedCallbackInterface {
     // Both PathValidator::getUrlIfValidWithoutAccessCheck() and 'base:' URIs
     // only accept/contain paths without a leading slash, unlike 'internal:'
     // URIs, for which the leading slash means "relative to Drupal root" and
-    // "relative to Symfony app root" (just like in Symfony/Drupal 8 routes).
+    // "relative to Symfony app root" (just like in Symfony/Drupal routes).
     if (empty($uri_parts['path'])) {
       $uri_parts['path'] = '<none>';
     }
@@ -482,11 +468,11 @@ class Url implements TrustedCallbackInterface {
    *   would get an access denied running the same request via the normal page
    *   flow.
    *
-   * @throws Symfony\Component\Routing\Exception\NoConfigurationException
+   * @throws \Symfony\Component\Routing\Exception\NoConfigurationException
    *   If no routing configuration could be found.
-   * @throws Symfony\Component\Routing\Exception\ResourceNotFoundException
+   * @throws \Symfony\Component\Routing\Exception\ResourceNotFoundException
    *   If no matching resource could be found.
-   * @throws Symfony\Component\Routing\Exception\MethodNotAllowedException
+   * @throws \Symfony\Component\Routing\Exception\MethodNotAllowedException
    *   If a matching resource was found but the request method is not allowed.
    */
   public static function createFromRequest(Request $request) {
@@ -495,7 +481,10 @@ class Url implements TrustedCallbackInterface {
     $result = \Drupal::service('router.no_access_checks')->matchRequest($request);
     $route_name = $result[RouteObjectInterface::ROUTE_NAME];
     $route_parameters = $result['_raw_variables']->all();
-    return new static($route_name, $route_parameters);
+    $options = [
+      'query' => $request->query->all(),
+    ];
+    return new static($route_name, $route_parameters, $options);
   }
 
   /**

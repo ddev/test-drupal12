@@ -19,27 +19,6 @@ class DatabaseStorage extends StorageBase {
   use DependencySerializationTrait;
 
   /**
-   * The serialization class to use.
-   *
-   * @var \Drupal\Component\Serialization\SerializationInterface
-   */
-  protected $serializer;
-
-  /**
-   * The database connection.
-   *
-   * @var \Drupal\Core\Database\Connection
-   */
-  protected $connection;
-
-  /**
-   * The name of the SQL table to use.
-   *
-   * @var string
-   */
-  protected $table;
-
-  /**
    * Overrides Drupal\Core\KeyValueStore\StorageBase::__construct().
    *
    * @param string $collection
@@ -51,11 +30,13 @@ class DatabaseStorage extends StorageBase {
    * @param string $table
    *   The name of the SQL table to use, defaults to key_value.
    */
-  public function __construct($collection, SerializationInterface $serializer, Connection $connection, $table = 'key_value') {
+  public function __construct(
+    $collection,
+    protected SerializationInterface $serializer,
+    protected Connection $connection,
+    protected $table = 'key_value',
+  ) {
     parent::__construct($collection);
-    $this->serializer = $serializer;
-    $this->connection = $connection;
-    $this->table = $table;
   }
 
   /**
@@ -122,6 +103,24 @@ class DatabaseStorage extends StorageBase {
   }
 
   /**
+   * {@inheritdoc}
+   */
+  public function getAllKeys(): iterable {
+    try {
+      $values = $this->connection->query(
+        'SELECT [name] FROM {' . $this->connection->escapeTable($this->table) . '} WHERE [collection] = :collection',
+        [
+          ':collection' => $this->collection,
+        ])->fetchCol();
+      return $values;
+    }
+    catch (\Exception $e) {
+      $this->catchException($e);
+    }
+    return [];
+  }
+
+  /**
    * Saves a value for a given key.
    *
    * This will be called by set() within a try block.
@@ -132,12 +131,13 @@ class DatabaseStorage extends StorageBase {
    *   The data to store.
    */
   protected function doSet($key, $value) {
-    $this->connection->merge($this->table)
-      ->keys([
-        'name' => $key,
+    $this->connection->upsert($this->table)
+      ->key(['collection', 'name'])
+      ->fields([
         'collection' => $this->collection,
+        'name' => $key,
+        'value' => $this->serializer->encode($value),
       ])
-      ->fields(['value' => $this->serializer->encode($value)])
       ->execute();
   }
 
@@ -152,6 +152,60 @@ class DatabaseStorage extends StorageBase {
       // If there was an exception, try to create the table.
       if ($this->ensureTableExists()) {
         $this->doSet($key, $value);
+      }
+      else {
+        throw $e;
+      }
+    }
+  }
+
+  /**
+   * Saves key/value pairs.
+   *
+   * This will be called by ::setMultiple() within a try block.
+   *
+   * @param array $data
+   *   An associative array of key/value pairs.
+   */
+  protected function doSetMultiple(array $data): void {
+    $query = $this->connection->upsert($this->table)
+      ->key(['collection', 'name']);
+
+    $fieldsSet = FALSE;
+    foreach ($data as $key => $value) {
+      if (!$fieldsSet) {
+        $query->fields([
+          'collection' => $this->collection,
+          'name' => $key,
+          'value' => $this->serializer->encode($value),
+        ]);
+        $fieldsSet = TRUE;
+        continue;
+      }
+      $query->values([
+        'collection' => $this->collection,
+        'name' => $key,
+        'value' => $this->serializer->encode($value),
+      ]);
+    }
+
+    $query->execute();
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function setMultiple(array $data): void {
+    if (empty($data)) {
+      return;
+    }
+    try {
+      $this->doSetMultiple($data);
+    }
+    catch (\Exception $e) {
+      // If there was an exception, try to create the table.
+      if ($this->ensureTableExists()) {
+        $this->doSetMultiple($data);
       }
       else {
         throw $e;

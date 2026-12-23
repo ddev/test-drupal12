@@ -5,12 +5,22 @@ namespace Drupal\views_ui\Form;
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Form\RedundantEditableConfigNamesTrait;
+use Drupal\Core\Routing\Attribute\Route;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 
 /**
  * Form builder for the admin display defaults page.
  *
  * @internal
  */
+#[Route(
+  path: '/admin/structure/views/settings',
+  name: 'views_ui.settings_basic',
+  title: new TranslatableMarkup('Views settings'),
+  requirements: [
+    '_permission' => 'administer views',
+  ],
+)]
 class BasicSettingsForm extends ConfigFormBase {
   use RedundantEditableConfigNamesTrait;
 
@@ -40,7 +50,7 @@ class BasicSettingsForm extends ConfigFormBase {
     $form['basic']['ui_show_display_embed'] = [
       '#type' => 'checkbox',
       '#title' => $this->t('Allow embedded displays'),
-      '#description' => $this->t('Embedded displays can be used in code via views_embed_view().'),
+      '#description' => $this->t("Embedded displays can be used in code via '#type' => 'view' render elements."),
       '#config_target' => 'views.settings:ui.show.display_embed',
     ];
 

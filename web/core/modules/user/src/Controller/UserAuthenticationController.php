@@ -2,12 +2,15 @@
 
 namespace Drupal\user\Controller;
 
+use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\Core\Routing\RouteProviderInterface;
+use Drupal\user\LoginFinalizer;
+use Drupal\user\LogoutFinalizer;
+use Drupal\user\NotificationHandler;
 use Drupal\user\UserAuthenticationInterface;
-use Drupal\user\UserAuthInterface;
 use Drupal\user\UserFloodControlInterface;
 use Drupal\user\UserInterface;
 use Drupal\user\UserStorageInterface;
@@ -17,6 +20,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Serializer;
 
@@ -54,79 +58,28 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
   protected $userStorage;
 
   /**
-   * The CSRF token generator.
-   *
-   * @var \Drupal\Core\Access\CsrfTokenGenerator
-   */
-  protected $csrfToken;
-
-  /**
    * The user authentication.
    *
-   * @var \Drupal\user\UserAuthInterface|\Drupal\user\UserAuthenticationInterface
+   * @var \Drupal\user\UserAuthenticationInterface
    */
   protected $userAuth;
 
-  /**
-   * The route provider.
-   *
-   * @var \Drupal\Core\Routing\RouteProviderInterface
-   */
-  protected $routeProvider;
-
-  /**
-   * The serializer.
-   *
-   * @var \Symfony\Component\Serializer\Serializer
-   */
-  protected $serializer;
-
-  /**
-   * The available serialization formats.
-   *
-   * @var array
-   */
-  protected $serializerFormats = [];
-
-  /**
-   * A logger instance.
-   *
-   * @var \Psr\Log\LoggerInterface
-   */
-  protected $logger;
-
-  /**
-   * Constructs a new UserAuthenticationController object.
-   *
-   * @param \Drupal\user\UserFloodControlInterface $user_flood_control
-   *   The user flood control service.
-   * @param \Drupal\user\UserStorageInterface $user_storage
-   *   The user storage.
-   * @param \Drupal\Core\Access\CsrfTokenGenerator $csrf_token
-   *   The CSRF token generator.
-   * @param \Drupal\user\UserAuthenticationInterface|\Drupal\user\UserAuthInterface $user_auth
-   *   The user authentication.
-   * @param \Drupal\Core\Routing\RouteProviderInterface $route_provider
-   *   The route provider.
-   * @param \Symfony\Component\Serializer\Serializer $serializer
-   *   The serializer.
-   * @param array $serializer_formats
-   *   The available serialization formats.
-   * @param \Psr\Log\LoggerInterface $logger
-   *   A logger instance.
-   */
-  public function __construct(UserFloodControlInterface $user_flood_control, UserStorageInterface $user_storage, CsrfTokenGenerator $csrf_token, UserAuthenticationInterface|UserAuthInterface $user_auth, RouteProviderInterface $route_provider, Serializer $serializer, array $serializer_formats, LoggerInterface $logger) {
+  public function __construct(
+    UserFloodControlInterface $user_flood_control,
+    UserStorageInterface $user_storage,
+    protected CsrfTokenGenerator $csrfToken,
+    UserAuthenticationInterface $user_auth,
+    protected RouteProviderInterface $routeProvider,
+    protected Serializer $serializer,
+    protected array $serializerFormats,
+    protected LoggerInterface $logger,
+    protected LoginFinalizer $loginFinalizer,
+    protected LogoutFinalizer $logoutFinalizer,
+    protected readonly NotificationHandler $notificationHandler,
+  ) {
     $this->userFloodControl = $user_flood_control;
     $this->userStorage = $user_storage;
-    $this->csrfToken = $csrf_token;
-    if (!$user_auth instanceof UserAuthenticationInterface) {
-      @trigger_error('The $user_auth parameter implementing UserAuthInterface is deprecated in drupal:10.3.0 and will be removed in drupal:12.0.0. Implement UserAuthenticationInterface instead. See https://www.drupal.org/node/3411040');
-    }
     $this->userAuth = $user_auth;
-    $this->serializer = $serializer;
-    $this->serializerFormats = $serializer_formats;
-    $this->routeProvider = $route_provider;
-    $this->logger = $logger;
   }
 
   /**
@@ -151,7 +104,10 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
       $container->get('router.route_provider'),
       $serializer,
       $formats,
-      $container->get('logger.factory')->get('user')
+      $container->get('logger.factory')->get('user'),
+      $container->get(LoginFinalizer::class),
+      $container->get(LogoutFinalizer::class),
+      $container->get(NotificationHandler::class),
     );
   }
 
@@ -164,6 +120,15 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
    * @return \Symfony\Component\HttpFoundation\Response
    *   A response which contains the ID and CSRF token.
    */
+  #[Route(
+    path: '/user/login',
+    name: 'user.login.http',
+    methods: ['POST'],
+    requirements: [
+      '_user_is_logged_in' => 'FALSE',
+      '_format' => 'json',
+    ],
+  )]
   public function login(Request $request) {
     $format = $this->getRequestFormat($request);
 
@@ -182,28 +147,12 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
 
     $this->floodControl($request, $credentials['name']);
 
-    $account = FALSE;
-
-    if ($this->userAuth instanceof UserAuthenticationInterface) {
-      $account = $this->userAuth->lookupAccount($credentials['name']);
-    }
-    else {
-      $accounts = $this->userStorage->loadByProperties(['name' => $credentials['name']]);
-      if ($accounts) {
-        $account = reset($accounts);
-      }
-    }
-
+    $account = $this->userAuth->lookupAccount($credentials['name']);
     if ($account) {
       if ($account->isBlocked()) {
         throw new BadRequestHttpException('The user has not been activated or is blocked.');
       }
-      if ($this->userAuth instanceof UserAuthenticationInterface) {
-        $authenticated = $this->userAuth->authenticateAccount($account, $credentials['pass']) ? $account->id() : FALSE;
-      }
-      else {
-        $authenticated = $this->userAuth->authenticate($credentials['name'], $credentials['pass']);
-      }
+      $authenticated = $this->userAuth->authenticateAccount($account, $credentials['pass']) && $account->id();
       if ($authenticated) {
         $this->userFloodControl->clear('user.http_login', $this->getLoginFloodIdentifier($request, $credentials['name']));
         $this->userLoginFinalize($account);
@@ -219,7 +168,7 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
         if ($account->get('name')->access('view', $account)) {
           $response_data['current_user']['name'] = $account->getAccountName();
         }
-        $response_data['csrf_token'] = $this->csrfToken->get('rest');
+        $response_data['csrf_token'] = $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY);
 
         $logout_route = $this->routeProvider->getRouteByName('user.logout.http');
         // Trim '/' off path to match \Drupal\Core\Access\CsrfAccessCheck.
@@ -237,7 +186,7 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
     }
     // Always register an IP-based failed login event.
     $this->userFloodControl->register('user.failed_login_ip', $flood_config->get('ip_window'));
-    throw new BadRequestHttpException('Sorry, unrecognized username or password.');
+    throw new BadRequestHttpException('Unrecognized username or password.');
   }
 
   /**
@@ -249,6 +198,15 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
    * @return \Symfony\Component\HttpFoundation\Response
    *   The response object.
    */
+  #[Route(
+    path: '/user/password',
+    name: 'user.pass.http',
+    methods: ['POST'],
+    requirements: [
+      '_access' => 'TRUE',
+      '_format' => 'json',
+    ],
+  )]
   public function resetPassword(Request $request) {
     $format = $this->getRequestFormat($request);
 
@@ -259,6 +217,13 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
     if (!isset($credentials['name']) && !isset($credentials['mail'])) {
       throw new BadRequestHttpException('Missing credentials.name or credentials.mail');
     }
+
+    // Enforce the same flood limits as UserPasswordForm.
+    $flood_config = $this->config('user.flood');
+    if (!$this->userFloodControl->isAllowed('user.password_request_ip', $flood_config->get('ip_limit'), $flood_config->get('ip_window'))) {
+      throw new AccessDeniedHttpException('Too many password recovery requests from your IP address. It is temporarily blocked. Try again later or contact the site administrator.', NULL, Response::HTTP_TOO_MANY_REQUESTS);
+    }
+    $this->userFloodControl->register('user.password_request_ip', $flood_config->get('ip_window'));
 
     // Load by name if provided.
     $identifier = '';
@@ -281,9 +246,14 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
         return new Response();
       }
 
+      // Fail silently, to not disclose that the account exists.
+      if (!$this->userFloodControl->isAllowed('user.password_request_user', $flood_config->get('user_limit'), $flood_config->get('user_window'), $account->id())) {
+        return new Response();
+      }
+      $this->userFloodControl->register('user.password_request_user', $flood_config->get('user_window'), $account->id());
+
       // Send the password reset email.
-      $mail = _user_mail_notify('password_reset', $account);
-      if (empty($mail)) {
+      if (!$this->notificationHandler->sendPasswordReset($account)) {
         throw new BadRequestHttpException('Unable to send email. Contact the site administrator if the problem persists.');
       }
       else {
@@ -303,31 +273,13 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
   }
 
   /**
-   * Verifies if the user is blocked.
-   *
-   * @param string $name
-   *   The username.
-   *
-   * @return bool
-   *   TRUE if the user is blocked, otherwise FALSE.
-   *
-   * @deprecated in drupal:10.3.0 and is removed from drupal:12.0.0. There
-   * is no replacement.
-   * @see https://www.drupal.org/node/3427209
-   */
-  protected function userIsBlocked($name) {
-    @trigger_error(__METHOD__ . ' is deprecated in drupal:10.3.0 and is removed from drupal:12.0.0. There is no replacement. See https://www.drupal.org/node/3427209', E_USER_DEPRECATED);
-    return user_is_blocked($name);
-  }
-
-  /**
    * Finalizes the user login.
    *
    * @param \Drupal\user\UserInterface $user
    *   The user.
    */
   protected function userLoginFinalize(UserInterface $user) {
-    user_login_finalize($user);
+    $this->loginFinalizer->finalizeLogin($user);
   }
 
   /**
@@ -336,6 +288,16 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
    * @return \Symfony\Component\HttpFoundation\Response
    *   The response object.
    */
+  #[Route(
+    path: '/user/logout',
+    name: 'user.logout.http',
+    methods: ['POST'],
+    requirements: [
+      '_user_is_logged_in' => 'TRUE',
+      '_format' => 'json',
+      '_csrf_token' => 'TRUE',
+    ],
+  )]
   public function logout() {
     $this->userLogout();
     return new Response(NULL, 204);
@@ -345,7 +307,7 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
    * Logs the user out.
    */
   protected function userLogout() {
-    user_logout();
+    $this->logoutFinalizer->finalizeLogout();
   }
 
   /**
@@ -354,6 +316,15 @@ class UserAuthenticationController extends ControllerBase implements ContainerIn
    * @return \Symfony\Component\HttpFoundation\Response
    *   The response.
    */
+  #[Route(
+    path: '/user/login_status',
+    name: 'user.login_status.http',
+    methods: ['GET'],
+    requirements: [
+      '_access' => 'TRUE',
+      '_format' => 'json',
+    ],
+  )]
   public function loginStatus() {
     if ($this->currentUser()->isAuthenticated()) {
       $response = new Response(self::LOGGED_IN);

@@ -23,13 +23,6 @@ class RevertOverridesForm extends ConfirmFormBase implements WorkspaceDynamicSaf
   use WorkspaceSafeFormTrait;
 
   /**
-   * The layout tempstore repository.
-   *
-   * @var \Drupal\layout_builder\LayoutTempstoreRepositoryInterface
-   */
-  protected $layoutTempstoreRepository;
-
-  /**
    * The messenger service.
    *
    * @var \Drupal\Core\Messenger\MessengerInterface
@@ -46,13 +39,15 @@ class RevertOverridesForm extends ConfirmFormBase implements WorkspaceDynamicSaf
   /**
    * Constructs a new RevertOverridesForm.
    *
-   * @param \Drupal\layout_builder\LayoutTempstoreRepositoryInterface $layout_tempstore_repository
+   * @param \Drupal\layout_builder\LayoutTempstoreRepositoryInterface $layoutTempstoreRepository
    *   The layout tempstore repository.
    * @param \Drupal\Core\Messenger\MessengerInterface $messenger
    *   The messenger service.
    */
-  public function __construct(LayoutTempstoreRepositoryInterface $layout_tempstore_repository, MessengerInterface $messenger) {
-    $this->layoutTempstoreRepository = $layout_tempstore_repository;
+  public function __construct(
+    protected LayoutTempstoreRepositoryInterface $layoutTempstoreRepository,
+    MessengerInterface $messenger,
+  ) {
     $this->messenger = $messenger;
   }
 
@@ -84,15 +79,19 @@ class RevertOverridesForm extends ConfirmFormBase implements WorkspaceDynamicSaf
    * {@inheritdoc}
    */
   public function getDescription() {
+    $default = $this->t('The layout will be reverted to its default state. All layout modifications and inline blocks will be reset.');
     try {
       $entity = $this->sectionStorage->getContextValue('entity');
-      return $this->t("The layout for %label will be reverted to its default state. All layout modifications and inline blocks wil be reset.", [
+      if ($entity === NULL) {
+        return $default;
+      }
+      return $this->t("The layout for %label will be reverted to its default state. All layout modifications and inline blocks will be reset.", [
         '%label' => $entity->label(),
       ]);
     }
     catch (ContextException) {
       // If the entity is not available, just return a generic message.
-      return $this->t('The layout will be reverted to its default state. All layout modifications and inline blocks will be reset.');
+      return $default;
     }
   }
 

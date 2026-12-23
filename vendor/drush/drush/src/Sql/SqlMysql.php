@@ -19,7 +19,7 @@ class SqlMysql extends SqlBase
     /**
      * A factory method which creates a mysql or mariadb instance as needed.
      */
-    public static function make(array $dbSpec, array $options)
+    public static function make(array $dbSpec, array $options): SqlMysql|SqlMariaDB
     {
         // If the mysql version reports that it is MariaDB, use MariaDB as client.
         $process = Drush::shell('mysql --version');
@@ -108,15 +108,24 @@ EOT;
             $parameters['socket'] = $dbSpec['pdo']['unix_socket'];
         }
 
-        // Use updated constants
+        // PHP 8.5 moved the MySQL driver constants from PDO::MYSQL_ATTR_* to
+        // Pdo\Mysql::ATTR_*. Pdo\Mysql is referenced fully qualified because the
+        // `use PDO` import above would otherwise make `Pdo\Mysql` resolve to
+        // `PDO\Mysql`, which phpstan flags as a class name case mismatch.
         $attribs = [
-            'ssl_ca' => (defined('Pdo\Mysql::ATTR_SSL_CA') ? Pdo\Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA),
-            'ssl_capath' => (defined('Pdo\Mysql::ATTR_SSL_CAPATH') ? Pdo\Mysql::ATTR_SSL_CAPATH : PDO::MYSQL_ATTR_SSL_CAPATH),
-            'ssl_cert' => (defined('Pdo\Mysql::ATTR_SSL_CA') ? Pdo\Mysql::ATTR_SSL_CERT : PDO::MYSQL_ATTR_SSL_CERT),
-            'ssl_cipher' => (defined('Pdo\Mysql::ATTR_SSL_CA') ? Pdo\Mysql::ATTR_SSL_CIPHER : PDO::MYSQL_ATTR_SSL_CIPHER),
-            'ssl_key' => (defined('Pdo\Mysql::ATTR_SSL_CA') ? Pdo\Mysql::ATTR_SSL_KEY : PDO::MYSQL_ATTR_SSL_KEY),
-            'ssl_verify_server_cert' => (defined('Pdo\Mysql::ATTR_SSL_CA') ? Pdo\Mysql::ATTR_SSL_VERIFY_SERVER_CERT : PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT),
+            'ssl_ca' => (defined('Pdo\Mysql::ATTR_SSL_CA') ? \Pdo\Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA),
+            'ssl_capath' => (defined('Pdo\Mysql::ATTR_SSL_CAPATH') ? \Pdo\Mysql::ATTR_SSL_CAPATH : PDO::MYSQL_ATTR_SSL_CAPATH),
+            'ssl_cert' => (defined('Pdo\Mysql::ATTR_SSL_CERT') ? \Pdo\Mysql::ATTR_SSL_CERT : PDO::MYSQL_ATTR_SSL_CERT),
+            'ssl_cipher' => (defined('Pdo\Mysql::ATTR_SSL_CIPHER') ? \Pdo\Mysql::ATTR_SSL_CIPHER : PDO::MYSQL_ATTR_SSL_CIPHER),
+            'ssl_key' => (defined('Pdo\Mysql::ATTR_SSL_KEY') ? \Pdo\Mysql::ATTR_SSL_KEY : PDO::MYSQL_ATTR_SSL_KEY),
         ];
+        if (defined('Pdo\Mysql::ATTR_SSL_VERIFY_SERVER_CERT')) {
+            // Looked up by name because phpstan's PHP 8.5 stubs do not yet
+            // declare this constant, although it exists at runtime.
+            $attribs['ssl_verify_server_cert'] = constant('Pdo\Mysql::ATTR_SSL_VERIFY_SERVER_CERT');
+        } elseif (defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
+            $attribs['ssl_verify_server_cert'] = PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT;
+        }
 
         if (!empty($dbSpec['pdo'][$attribs['ssl_ca']])) {
             $parameters['ssl-ca'] = $dbSpec['pdo'][$attribs['ssl_ca']];
@@ -138,8 +147,8 @@ EOT;
             $parameters['ssl-key'] = $dbSpec['pdo'][$attribs['ssl_key']];
         }
 
-        if (!empty($dbSpec['pdo'][$attribs['ssl_verify_server_cert']])) {
-            $parameters['ssl-verify-server-cert'] = $dbSpec['pdo'][$attribs['ssl_verify_server_cert']];
+        if (isset($attribs['ssl_verify_server_cert']) && isset($dbSpec['pdo'][$attribs['ssl_verify_server_cert']])) {
+            $parameters['ssl-verify-server-cert'] = (bool) $dbSpec['pdo'][$attribs['ssl_verify_server_cert']];
         }
 
         return $this->paramsToOptions($parameters);

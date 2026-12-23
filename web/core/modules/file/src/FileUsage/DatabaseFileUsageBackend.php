@@ -4,26 +4,13 @@ namespace Drupal\file\FileUsage;
 
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\UpsertUpdateExpression;
 use Drupal\file\FileInterface;
 
 /**
  * Defines the database file usage backend. This is the default Drupal backend.
  */
 class DatabaseFileUsageBackend extends FileUsageBase {
-
-  /**
-   * The database connection used to store file usage information.
-   *
-   * @var \Drupal\Core\Database\Connection
-   */
-  protected $connection;
-
-  /**
-   * The name of the SQL table used to store file usage information.
-   *
-   * @var string
-   */
-  protected $tableName;
 
   /**
    * Construct the DatabaseFileUsageBackend.
@@ -33,30 +20,38 @@ class DatabaseFileUsageBackend extends FileUsageBase {
    * @param \Drupal\Core\Database\Connection $connection
    *   The database connection which will be used to store the file usage
    *   information.
-   * @param string $table
+   * @param string $tableName
    *   (optional) The table to store file usage info. Defaults to 'file_usage'.
    */
-  public function __construct(ConfigFactoryInterface $config_factory, Connection $connection, $table = 'file_usage') {
+  public function __construct(
+    ConfigFactoryInterface $config_factory,
+    protected Connection $connection,
+    protected $tableName = 'file_usage',
+  ) {
     parent::__construct($config_factory);
-    $this->connection = $connection;
-    $this->tableName = $table;
   }
 
   /**
    * {@inheritdoc}
    */
   public function add(FileInterface $file, $module, $type, $id, $count = 1) {
-    $this->connection->merge($this->tableName)
-      ->keys([
+    $this->connection->upsert($this->tableName)
+      ->key(['fid', 'type', 'id', 'module'])
+      ->fields([
+        'fid',
+        'type',
+        'id',
+        'module',
+        'count' => new UpsertUpdateExpression("{{$this->tableName}}.[count] + :count", [':count' => $count]),
+      ])
+      ->values([
         'fid' => $file->id(),
-        'module' => $module,
         'type' => $type,
         'id' => $id,
+        'module' => $module,
+        'count' => $count,
       ])
-      ->fields(['count' => $count])
-      ->expression('count', '[count] + :count', [':count' => $count])
       ->execute();
-
     parent::add($file, $module, $type, $id, $count);
   }
 

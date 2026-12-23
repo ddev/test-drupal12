@@ -24,23 +24,29 @@ abstract class OrderOperation {
   abstract public function apply(array &$identifiers, array $module_finder): void;
 
   /**
-   * Returns the identifier for filtering.
+   * Gets an identifier for the target implementation.
+   *
+   * This is used in HookCollectorPass, to remove order operations where the
+   * target implementation does not exist at all, or is not registered for the
+   * hook that the order operation targets.
    *
    * The hook implementation identifier, as "$class::$method", to be changed by.
    *
    * @return string
-   *   The identifier for the OrderOperation.
+   *   Identifier for the implementation that should be moved to a new position.
+   *   The format is the class followed by '::', then the method name.
+   *   For example "Drupal\my_module\Hook\MyModuleHooks::methodName".
    */
   abstract public function identify(): string;
 
   /**
    * Converts the operation to a structure that can be stored in the container.
    *
-   * @return array
+   * @return array{bool, array}
    *   Packed operation.
    */
   final public function pack(): array {
-    $is_before_or_after = match(get_class($this)) {
+    $is_before_or_after = match (get_class($this)) {
       BeforeOrAfter::class => TRUE,
       FirstOrLast::class => FALSE,
     };
@@ -50,7 +56,7 @@ abstract class OrderOperation {
   /**
    * Converts the stored operation to objects that can apply ordering rules.
    *
-   * @param array $packed_operation
+   * @param array{bool, array} $packed_operation
    *   Packed operation.
    *
    * @return self
@@ -58,8 +64,9 @@ abstract class OrderOperation {
    */
   final public static function unpack(array $packed_operation): self {
     [$is_before_or_after, $args] = $packed_operation;
-    $class = $is_before_or_after ? BeforeOrAfter::class : FirstOrLast::class;
-    return new $class(...$args);
+    return $is_before_or_after
+      ? new BeforeOrAfter(...$args)
+      : new FirstOrLast(...$args);
   }
 
 }

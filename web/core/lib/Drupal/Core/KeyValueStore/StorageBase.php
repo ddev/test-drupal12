@@ -8,17 +8,14 @@ namespace Drupal\Core\KeyValueStore;
 abstract class StorageBase implements KeyValueStoreInterface {
 
   /**
-   * The name of the collection holding key and value pairs.
-   *
-   * @var string
-   */
-  protected $collection;
-
-  /**
    * {@inheritdoc}
+   *
+   * @param string $collection
+   *   The name of the collection holding key and value pairs.
    */
-  public function __construct($collection) {
-    $this->collection = $collection;
+  public function __construct(
+    protected $collection,
+  ) {
   }
 
   /**
@@ -34,6 +31,13 @@ abstract class StorageBase implements KeyValueStoreInterface {
   public function get($key, $default = NULL) {
     $values = $this->getMultiple([$key]);
     return $values[$key] ?? $default;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function getAllKeys(): iterable {
+    return array_keys($this->getAll());
   }
 
   /**

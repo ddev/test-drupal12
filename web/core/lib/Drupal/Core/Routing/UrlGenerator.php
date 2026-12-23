@@ -19,37 +19,9 @@ use Symfony\Component\Routing\Exception\MissingMandatoryParametersException;
 class UrlGenerator implements UrlGeneratorInterface {
 
   /**
-   * The route provider.
-   *
-   * @var \Drupal\Core\Routing\RouteProviderInterface
-   */
-  protected $provider;
-
-  /**
    * @var RequestContext
    */
   protected $context;
-
-  /**
-   * A request stack object.
-   *
-   * @var \Symfony\Component\HttpFoundation\RequestStack
-   */
-  protected $requestStack;
-
-  /**
-   * The path processor to convert the system path to one suitable for URLs.
-   *
-   * @var \Drupal\Core\PathProcessor\OutboundPathProcessorInterface
-   */
-  protected $pathProcessor;
-
-  /**
-   * The route processor.
-   *
-   * @var \Drupal\Core\RouteProcessor\OutboundRouteProcessorInterface
-   */
-  protected $routeProcessor;
 
   /**
    * Overrides characters that will not be percent-encoded in the path segment.
@@ -78,29 +50,24 @@ class UrlGenerator implements UrlGeneratorInterface {
    *
    * @param \Drupal\Core\Routing\RouteProviderInterface $provider
    *   The route provider to be searched for routes.
-   * @param \Drupal\Core\PathProcessor\OutboundPathProcessorInterface $path_processor
+   * @param \Drupal\Core\PathProcessor\OutboundPathProcessorInterface $pathProcessor
    *   The path processor to convert the system path to one suitable for URLs.
-   * @param \Drupal\Core\RouteProcessor\OutboundRouteProcessorInterface $route_processor
+   * @param \Drupal\Core\RouteProcessor\OutboundRouteProcessorInterface $routeProcessor
    *   The route processor.
-   * @param \Symfony\Component\HttpFoundation\RequestStack $request_stack
+   * @param \Symfony\Component\HttpFoundation\RequestStack $requestStack
    *   A request stack object.
    * @param string[] $filter_protocols
    *   (optional) An array of protocols allowed for URL generation.
    */
   public function __construct(
-    RouteProviderInterface $provider,
-    OutboundPathProcessorInterface $path_processor,
-    OutboundRouteProcessorInterface $route_processor,
-    RequestStack $request_stack,
+    protected RouteProviderInterface $provider,
+    protected OutboundPathProcessorInterface $pathProcessor,
+    protected OutboundRouteProcessorInterface $routeProcessor,
+    protected RequestStack $requestStack,
     array $filter_protocols = ['http', 'https'],
   ) {
-    $this->provider = $provider;
     $this->context = new RequestContext();
-
-    $this->pathProcessor = $path_processor;
-    $this->routeProcessor = $route_processor;
     UrlHelper::setAllowedProtocols($filter_protocols);
-    $this->requestStack = $request_stack;
   }
 
   /**
@@ -197,16 +164,7 @@ class UrlGenerator implements UrlGeneratorInterface {
     // gap.
     $optional = TRUE;
     // The structure of the tokens array varies according to the compiled route.
-    // Examples:
-    // @code
-    // [
-    //  [0 => 'text', 1 => '/add-link-inline'],
-    //  [0 => 'variable', 1 => '/', 2 => '[^/]++', 3 => 'shortcut_set'],
-    //  [0 => 'text', 1 => '/admin/config/user-interface/shortcut/manage'],
-    // ]
-    // @endcode
-    // This is the structure for the "shortcut.link_add_inline" route.
-    //
+    // Example:
     // @code
     // [
     //   [ 0 => 'text', 1 => '/admin/config' ]
@@ -308,9 +266,11 @@ class UrlGenerator implements UrlGeneratorInterface {
 
     $this->processRoute($name, $route, $parameters, $generated_url);
     $path = $this->getInternalPathFromRoute($name, $route, $parameters, $options['query']);
-    // Outbound path processors might need the route object for the path, e.g.
-    // to get the path pattern.
+    // Outbound path processors might need the route information for the path,
+    // e.g. to get the path pattern.
     $options['route'] = $route;
+    $options['route_name'] = $name;
+    $options['route_parameters'] = $parameters;
     if ($options['path_processing']) {
       $path = $this->processPath($path, $options, $generated_url);
     }
@@ -331,13 +291,16 @@ class UrlGenerator implements UrlGeneratorInterface {
       // them as they are not used for this purpose here otherwise we would
       // generate a URI that, when followed by a user agent (e.g. browser), does
       // not match this route.
-      $path = strtr($path, ['/../' => '/%2E%2E/', '/./' => '/%2E/']);
-      if (str_ends_with($path, '/..')) {
-        $path = substr($path, 0, -2) . '%2E%2E';
+      $segments = explode('/', $path);
+      foreach ($segments as $i => $segment) {
+        if ($segment === '.') {
+          $segments[$i] = '%2E';
+        }
+        elseif ($segment === '..') {
+          $segments[$i] = '%2E%2E';
+        }
       }
-      elseif (str_ends_with($path, '/.')) {
-        $path = substr($path, 0, -1) . '%2E';
-      }
+      $path = implode('/', $segments);
     }
 
     if (!empty($options['prefix'])) {

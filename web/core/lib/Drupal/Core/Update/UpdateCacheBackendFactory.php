@@ -3,6 +3,7 @@
 namespace Drupal\Core\Update;
 
 use Drupal\Core\Cache\CacheFactoryInterface;
+use Drupal\Core\Cache\MemoryCache\MemoryCacheInterface;
 
 /**
  * Cache factory implementation for use during Drupal database updates.
@@ -15,13 +16,6 @@ use Drupal\Core\Cache\CacheFactoryInterface;
 class UpdateCacheBackendFactory implements CacheFactoryInterface {
 
   /**
-   * The regular runtime cache_factory service.
-   *
-   * @var \Drupal\Core\Cache\CacheFactoryInterface
-   */
-  protected $cacheFactory;
-
-  /**
    * Instantiated update cache bins.
    *
    * @var \Drupal\Core\Update\UpdateBackend[]
@@ -31,11 +25,12 @@ class UpdateCacheBackendFactory implements CacheFactoryInterface {
   /**
    * UpdateCacheBackendFactory constructor.
    *
-   * @param \Drupal\Core\Cache\CacheFactoryInterface $cache_factory
+   * @param \Drupal\Core\Cache\CacheFactoryInterface $cacheFactory
    *   The regular runtime cache_factory service.
    */
-  public function __construct(CacheFactoryInterface $cache_factory) {
-    $this->cacheFactory = $cache_factory;
+  public function __construct(
+    protected CacheFactoryInterface $cacheFactory,
+  ) {
   }
 
   /**
@@ -43,7 +38,14 @@ class UpdateCacheBackendFactory implements CacheFactoryInterface {
    */
   public function get($bin) {
     if (!isset($this->bins[$bin])) {
-      $this->bins[$bin] = new UpdateBackend($this->cacheFactory->get($bin));
+      $inner_backend = $this->cacheFactory->get($bin);
+      // Do not wrap memory caches, they do not have persistent data.
+      if ($inner_backend instanceof MemoryCacheInterface) {
+        $this->bins[$bin] = $inner_backend;
+      }
+      else {
+        $this->bins[$bin] = new UpdateBackend($inner_backend);
+      }
     }
     return $this->bins[$bin];
   }
